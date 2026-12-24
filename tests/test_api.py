@@ -1,160 +1,131 @@
-"""Async client contract tests that do not require a Home Assistant install."""
+"""The client."""
 
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import json
-import sys
-import types
-from collections.abc import AsyncIterator
-from pathlib import Path
-from typing import Any
+from datetime import UTC, datetime
 
 import pytest
 
-ROOT = Path(__file__).parents[1]
+from custom_components.mitlist import api
+from custom_components.mitlist.api import MitlistClient, normalize_url
+
+from .fake import HOME, FakeServer, Refusal, lost
 
 
-def _load_api_module():
-    """Load api.py with only the two package constants it depends on."""
-    custom_components = types.ModuleType("custom_components")
-    custom_components.__path__ = [str(ROOT / "custom_components")]
-    package = types.ModuleType("custom_components.mitlist")
-    package.__path__ = [str(ROOT / "custom_components" / "mitlist")]
-    constants = types.ModuleType("custom_components.mitlist.const")
-    constants.API_PREFIX = "/api/v1"
-    constants.DEFAULT_TIMEOUT = 30
-    module_names = (
-        "custom_components",
-        "custom_components.mitlist",
-        "custom_components.mitlist.const",
-        "custom_components.mitlist.api",
-    )
-    previous = {name: sys.modules.get(name) for name in module_names}
-    sys.modules.update(
-        {
-            "custom_components": custom_components,
-            "custom_components.mitlist": package,
-            "custom_components.mitlist.const": constants,
-        }
-    )
-    spec = importlib.util.spec_from_file_location(
-        "custom_components.mitlist.api",
-        ROOT / "custom_components" / "mitlist" / "api.py",
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    try:
-        spec.loader.exec_module(module)
-        return module
-    finally:
-        for name, old_module in previous.items():
-            if old_module is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = old_module
+@pytest.fixture
+def client(server: FakeServer) -> MitlistClient:
+    """A client of the made-up server."""
+    return MitlistClient(server, "https://mitlist.example.com", "good")  # type: ignore[arg-type]
 
 
-api = _load_api_module()
+@pytest.mark.parametrize(
+    ("typed", "address"),
+    [
+        ("https://mitlist.example.com/", "https://mitlist.example.com"),
+        (" mitlist.example.com ", "https://mitlist.example.com"),
+        ("http://192.168.1.5:8080/api/v1/", "http://192.168.1.5:8080"),
+        ("https://example.com/mitlist/", "https://example.com/mitlist"),
+        ("https://app.mitlist.me/you/connections", "https://api.mitlist.me"),
+        ("mitlist.me", "https://api.mitlist.me"),
+    ],
+)
+def test_addresses(typed: str, address: str) -> None:
+    """What people type is put right."""
+    assert normalize_url(typed) == address
 
 
-class _Content:
-    def __init__(self, lines: list[bytes]) -> None:
-        self._lines = lines
-
-    async def __aiter__(self) -> AsyncIterator[bytes]:
-        for line in self._lines:
-            yield line
+@pytest.mark.parametrize("typed", ["ftp://x", "https://", "", "http://["])
+def test_no_address(typed: str) -> None:
+    """What is no address is said to be none."""
+    with pytest.raises(ValueError, match=r".*"):
+        normalize_url(typed)
 
 
-class _Response:
-    def __init__(
-        self,
-        status: int,
-        payload: Any = None,
-        *,
-        headers: dict[str, str] | None = None,
-        lines: list[bytes] | None = None,
-    ) -> None:
-        self.status = status
-        self.reason = "test"
-        self.headers = headers or {}
-        self.content = _Content(lines or [])
-        self._payload = payload
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_args: object) -> None:
-        return None
-
-    async def text(self) -> str:
-        if self._payload is None:
-            return ""
-        if isinstance(self._payload, str):
-            return self._payload
-        return json.dumps(self._payload)
+@pytest.mark.parametrize(
+    ("answer", "error", "says"),
+    [
+        (Refusal(401, "no"), api.MitlistAuthError, "no"),
+        (Refusal(403, "integration credential lacks x scope"), api.MitlistScopeError, "x scope"),
+        (Refusal(403, "permission denied"), api.MitlistRequestError, "permission denied"),
+        (Refusal(404), api.MitlistRequestError, "Some reason"),
+        (Refusal(429, "slow", {"Retry-After": "7"}), api.MitlistConnectionError, "slow"),
+        (Refusal(502), api.MitlistConnectionError, "Some reason"),
+        ("<html>", api.MitlistConnectionError, "not from a mitlist server"),
+    ],
+)
+async def test_refusals(
+    client: MitlistClient, server: FakeServer, answer: Refusal | str, error: type, says: str
+) -> None:
+    """Every refusal has its meaning."""
+    server.instead["GET /lists"] = answer
+    with pytest.raises(error, match=says) as raised:
+        await client.async_get_lists(HOME)
+    if isinstance(answer, Refusal) and answer.status == 429:
+        assert raised.value.retry_after == 7
 
 
-class _Session:
-    def __init__(self, responses: list[_Response]) -> None:
-        self.responses = responses
-        self.calls: list[tuple[str, str, dict[str, Any]]] = []
-
-    def request(self, method: str, url: str, **kwargs: Any) -> _Response:
-        self.calls.append((method, url, kwargs))
-        return self.responses.pop(0)
-
-    def get(self, url: str, **kwargs: Any) -> _Response:
-        return self.request("GET", url, **kwargs)
+@pytest.mark.parametrize("err", [lost(), TimeoutError()])
+async def test_nobody_there(client: MitlistClient, server: FakeServer, err: Exception) -> None:
+    """A server that is away is one kind of error."""
+    server.down = err
+    with pytest.raises(api.MitlistConnectionError):
+        await client.async_get_lists(HOME)
+    with pytest.raises(api.MitlistConnectionError):
+        await anext(client.async_stream(HOME, None))
 
 
-def test_as_list_accepts_envelopes_and_discards_non_objects() -> None:
-    assert api._as_list([{"id": "one"}], "items") == [{"id": "one"}]
-    assert api._as_list({"items": [None, {"id": "two"}]}, "items") == [{"id": "two"}]
-    assert api._as_list({"data": [{"id": "three"}]}, "items") == [{"id": "three"}]
+@pytest.mark.parametrize("answer", [Refusal(404, "no"), "[]"])
+async def test_another_web_site(
+    client: MitlistClient, server: FakeServer, answer: Refusal | str
+) -> None:
+    """The first question tells whether this is mitlist."""
+    server.instead["GET /oauth/providers"] = answer
+    with pytest.raises(api.MitlistConnectionError, match="not from a mitlist server"):
+        await client.async_get_features()
 
 
-def test_mutation_sends_group_scope_header() -> None:
-    session = _Session([_Response(200, {"id": "item-1"})])
-    client = api.MitlistApiClient(session, "https://example.test", "ml_int_secret")
-
-    asyncio.run(
-        client.update_item("list-1", "item-1", {"checked": True}, group_id="group-1")
-    )
-
-    method, url, kwargs = session.calls[0]
-    assert method == "PATCH"
-    assert url == "https://example.test/api/v1/lists/list-1/items/item-1"
-    assert kwargs["headers"]["X-Mitlist-Group-ID"] == "group-1"
+async def test_long_lists(client: MitlistClient, server: FakeServer) -> None:
+    """A list is read to its end."""
+    server.items["l2"] = []
+    for number in range(1001):
+        server.add("l2", str(number))
+    assert len(await client.async_get_items(HOME, "l2")) == 1001
 
 
-def test_auth_failures_use_distinct_exception() -> None:
-    session = _Session([_Response(401, {"message": "revoked"})])
-    client = api.MitlistApiClient(session, "https://example.test", "ml_int_secret")
-
-    with pytest.raises(api.MitlistAuthError):
-        asyncio.run(client.get_groups())
-
-
-def test_sse_preserves_durable_cursor() -> None:
-    response = _Response(
-        200,
-        lines=[
-            b"id: 42\n",
-            b'data: {"type":"list:updated","group_id":"group-1"}\n',
-            b"\n",
-        ],
-    )
-    session = _Session([response])
-    client = api.MitlistApiClient(session, "https://example.test", "ml_int_secret")
-
-    async def collect() -> list[dict[str, Any]]:
-        return [event async for event in client.stream_events("group-1", "41")]
-
-    assert asyncio.run(collect()) == [
-        {"type": "list:updated", "group_id": "group-1", "_sse_id": "42"}
+async def test_expenses_since(client: MitlistClient, server: FakeServer) -> None:
+    """Expenses are read back to a day, no further."""
+    server.expenses = [server.expense(str(n), 1, "2026-12-10") for n in range(100)] + [
+        server.expense(f"old{n}", 1, "2026-10-10") for n in range(250)
     ]
-    assert session.calls[0][2]["headers"]["Last-Event-ID"] == "41"
+    assert len(await client.async_get_expenses(HOME, datetime(2026, 12, 1, tzinfo=UTC))) == 200
+
+
+async def test_the_stream(client: MitlistClient, server: FakeServer) -> None:
+    """The first frame says it is open, then come cursors and events."""
+    stream = client.async_stream(HOME, "5")
+    assert await anext(stream) == api.Frame()
+    assert server.streams[0][2]["Last-Event-ID"] == "5"
+    assert await anext(stream) == api.Frame("7")
+    server.say("list:updated", {"list_id": "l1"})
+    frame = await anext(stream)
+    assert frame.event == {"type": "list:updated", "group_id": HOME, "payload": {"list_id": "l1"}}
+    queue = server.streams[0][1]
+    for line in (b"data: nonsense\n", b"\n", b"data: [1]\n", b"\n"):
+        queue.put_nowait(line)
+    assert (await anext(stream)).event is None
+    assert (await anext(stream)).event is None
+    server.hang_up()
+    with pytest.raises(StopAsyncIteration):
+        await anext(stream)
+
+
+async def test_a_stream_refused(client: MitlistClient, server: FakeServer) -> None:
+    """A gap too old to replay is its own kind of error."""
+    server.stream_down = Refusal(409, "cursor_expired")
+    with pytest.raises(api.MitlistCursorError):
+        await anext(client.async_stream(HOME, "5"))
+    server.stream_down = Refusal(401, "no")
+    with pytest.raises(api.MitlistAuthError):
+        await anext(client.async_stream(HOME, "5"))
+    await asyncio.sleep(0)

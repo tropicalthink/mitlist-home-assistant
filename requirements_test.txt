@@ -1,6 +1,10 @@
-aiohttp
-pytest
+# What the tests need. Home Assistant itself comes with the first line.
 pytest-homeassistant-custom-component
-PyYAML
+mypy
+pytest-cov
 ruff
-voluptuous
+# For the end-to-end test: Assist and the server's API.
+gazetteer-matcher
+hassil
+home-assistant-intents
+requests

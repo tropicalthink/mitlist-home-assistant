@@ -1,0 +1,38 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["ASYNC", "B", "D", "E", "F", "I", "N", "PT", "RUF", "SIM", "UP", "W"]
+# D203 and D213 contradict D211 and D212. A docstring may be a plain sentence
+# (D401). RUF001-003 dislike × and –.
+ignore = ["D107", "D203", "D213", "D401", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+# What the stand-in server's helpers make is in their names.
+"tests/fake.py" = ["D102", "D105"]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+known-first-party = ["custom_components", "tests", "e2e"]
+combine-as-imports = true
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["custom_components/mitlist"]
+implicit_reexport = true
+
+[[tool.mypy.overrides]]
+# Home Assistant puts its own library in the place of this one.
+module = "voluptuous"
+follow_imports = "skip"
+
+[tool.coverage.report]
+fail_under = 98
