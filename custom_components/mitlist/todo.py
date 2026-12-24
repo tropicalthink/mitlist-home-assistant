@@ -1,9 +1,9 @@
-"""Mitlist shopping and task lists as Home Assistant todo entities."""
+"""To-do lists: every list of the household, and its chores."""
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any
+import asyncio
+from collections.abc import Iterable
 
 from homeassistant.components.todo import (
     TodoItem,
@@ -11,243 +11,277 @@ from homeassistant.components.todo import (
     TodoListEntity,
     TodoListEntityFeature,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
-from .coordinator import (
-    MitlistConfigEntry,
-    MitlistDataUpdateCoordinator,
-    group_data,
-    group_device_info,
-    item_name,
-)
+from .amounts import Line, read_amount, read_line, write_amount
+from .api import Json, MitlistError, MitlistRequestError
+from .chores import async_finish_chore, async_move_chore, async_undo_chore
+from .const import DOMAIN, Area
+from .coordinator import HouseholdCoordinator, MitlistConfigEntry
+from .entity import MitlistEntity, ThingEntity, async_add_fixed, async_follow
+from .models import Chore, Item, MitList
+
+PARALLEL_UPDATES = 0
+
+# These languages write "1,5 l".
+COMMA_LANGUAGES = ("de", "es", "fr", "nl")
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: MitlistConfigEntry, async_add_entities
+    hass: HomeAssistant,
+    entry: MitlistConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    coordinator = entry.runtime_data.coordinator
-    known: dict[str, TodoListEntity] = {}
-
-    def discover() -> None:
-        entities: list[TodoListEntity] = []
-        active: set[str] = set()
-        for group_id in coordinator.group_ids:
-            chore_key = f"chores:{group_id}"
-            active.add(chore_key)
-            if chore_key not in known:
-                entity = MitlistChoresTodo(coordinator, group_id)
-                known[chore_key] = entity
-                entities.append(entity)
-            for list_item in group_data(coordinator, group_id).get("lists", []):
-                list_id = str(list_item.get("id") or "")
-                key = f"list:{group_id}:{list_id}"
-                if list_id:
-                    active.add(key)
-                if list_id and key not in known:
-                    entity = MitlistTodoList(coordinator, group_id, list_item)
-                    known[key] = entity
-                    entities.append(entity)
-        for key in set(known) - active:
-            entity = known.pop(key)
-            hass.async_create_task(entity.async_remove())
-        if entities:
-            async_add_entities(entities)
-
-    discover()
-    entry.async_on_unload(coordinator.async_add_listener(discover))
+    """Add a to-do list for every list, and one for the chores."""
+    for coordinator in entry.runtime_data.households.values():
+        async_add_fixed(coordinator, async_add_entities, [ChoresTodo(coordinator)])
+        async_follow(coordinator, async_add_entities, ListTodo, lambda data: data.lists)
 
 
-class MitlistTodoList(CoordinatorEntity[MitlistDataUpdateCoordinator], TodoListEntity):
-    """One Mitlist list, including its item mutation operations."""
+class ListTodo(ThingEntity, TodoListEntity):
+    """A list."""
 
-    _attr_has_entity_name = True
-    _attr_supported_features = (
-        TodoListEntityFeature.CREATE_TODO_ITEM
-        | TodoListEntityFeature.UPDATE_TODO_ITEM
-        | TodoListEntityFeature.DELETE_TODO_ITEM
-        | TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM
-    )
+    area = Area.LISTS
+    kind = "list"
+    _attr_translation_key = "list"
 
-    def __init__(
-        self,
-        coordinator: MitlistDataUpdateCoordinator,
-        group_id: str,
-        list_item: dict[str, Any],
-    ) -> None:
-        super().__init__(coordinator)
-        self.group_id = group_id
-        self.list_id = str(list_item["id"])
-        self._attr_unique_id = (
-            f"{DOMAIN}_{coordinator.entry.entry_id}_{group_id}_list_{self.list_id}"
+    def __init__(self, coordinator: HouseholdCoordinator, thing_id: str) -> None:
+        """Offer only what the token may do."""
+        super().__init__(coordinator, thing_id)
+        registry = er.async_get(coordinator.hass)
+        self._new = not registry.async_get_entity_id("todo", DOMAIN, self.unique_id or "")
+        if coordinator.may_write[Area.LISTS]:
+            self._attr_supported_features = (
+                TodoListEntityFeature.CREATE_TODO_ITEM
+                | TodoListEntityFeature.UPDATE_TODO_ITEM
+                | TodoListEntityFeature.DELETE_TODO_ITEM
+                | TodoListEntityFeature.MOVE_TODO_ITEM
+                | TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM
+            )
+
+    async def async_added_to_hass(self) -> None:
+        """Let Assist know a new list by its own name, without the household's."""
+        await super().async_added_to_hass()
+        if self._new:
+            self._answer_to(self._called)
+
+    @callback
+    def _renamed(self, before: str) -> None:
+        self._answer_to(self._called, before)
+
+    @callback
+    def _answer_to(self, name: str, before: str | None = None) -> None:
+        """Put a name among the entity's aliases; an old one only if it is still there."""
+        entry = self.registry_entry
+        if entry is None or (before is not None and before not in entry.aliases):
+            return
+        aliases = [alias for alias in entry.aliases if alias not in (name, before)] + [name]
+        er.async_get(self.hass).async_update_entity(
+            self.entity_id, aliases=type(entry.aliases)(aliases)
         )
 
     @property
-    def name(self) -> str:
-        for item in group_data(self.coordinator, self.group_id).get("lists", []):
-            if str(item.get("id")) == self.list_id:
-                return item_name(item, "List")
-        return "List"
+    def thing_name(self) -> str | None:
+        """Return the list's name."""
+        found = self.data.lists.get(self.thing_id)
+        return found.name if found else None
 
     @property
-    def todo_items(self) -> list[TodoItem]:
-        for item in group_data(self.coordinator, self.group_id).get("lists", []):
-            if str(item.get("id")) == self.list_id:
-                return [
-                    TodoItem(
-                        uid=str(value["id"]),
-                        summary=item_name(value, "Item"),
-                        status=(
-                            TodoItemStatus.COMPLETED
-                            if value.get("checked", False)
-                            else TodoItemStatus.NEEDS_ACTION
-                        ),
-                        description=_list_item_description(value),
-                    )
-                    for value in item.get("items", [])
-                    if value.get("id")
-                ]
-        return []
+    def _list(self) -> MitList:
+        return self.data.lists[self.thing_id]
+
+    @property
+    def todo_items(self) -> list[TodoItem] | None:
+        """Return the lines in mitlist's order."""
+        if self.thing_id not in self.data.lists:
+            return None
+        return [
+            TodoItem(
+                uid=item.id,
+                summary=item.name,
+                status=TodoItemStatus.COMPLETED if item.checked else TodoItemStatus.NEEDS_ACTION,
+                description=self._describe(item),
+            )
+            for item in self._list.items
+        ]
+
+    def _describe(self, item: Item) -> str | None:
+        comma = self.hass.config.language[:2] in COMMA_LANGUAGES
+        lines = (write_amount(item.quantity, item.unit, comma), item.note)
+        return "\n".join(line for line in lines if line) or None
+
+    def _path(self, rest: str = "") -> str:
+        return f"/lists/{self.thing_id}{rest}"
+
+    async def async_add_lines(
+        self, lines: Iterable[Line], note: str = "", *, read_back: bool = True
+    ) -> None:
+        """Put things on the list.
+
+        On a shopping list a thing that is already there gets the amount added.
+        """
+        for line in lines:
+            if self._list.shopping:
+                path = self._path("/items/add")
+                body: Json = {"name": line.name, "amount": line.quantity}
+            else:
+                path = self._path("/items")
+                body = {"name": line.name, "quantity": line.quantity}
+            if line.unit:
+                body["unit"] = line.unit
+            if note:
+                body["note"] = note
+            await self.coordinator.async_do("POST", path, body)
+        if read_back:
+            await self.coordinator.async_read((), [self.thing_id])
+
+    def read_line(self, text: str) -> Line:
+        """Read an amount out of what was typed or said, on a shopping list only."""
+        return read_line(text) if self._list.shopping else Line(text.strip())
 
     async def async_create_todo_item(self, item: TodoItem) -> None:
-        await self.coordinator.client.add_item(
-            self.list_id,
-            item.summary or "Item",
-            group_id=self.group_id,
-            note=item.description or "",
-        )
-        await self.coordinator.async_request_refresh()
+        """Add a line."""
+        line = self.read_line(item.summary or "")
+        amount, note = _read_description(item.description)
+        if amount:
+            line = Line(line.name, *amount)
+        await self.async_add_lines([line], note)
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
-        payload = _item_changes(self._raw_item(str(item.uid)), item)
-        if payload:
-            await self.coordinator.client.update_item(
-                self.list_id, str(item.uid), payload, group_id=self.group_id
+        """Change a line: only what is different from what was shown."""
+        known = next((i for i in self._list.items if i.id == item.uid), None)
+        if known is None:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="line_gone")
+        change: Json = {}
+        checked = item.status == TodoItemStatus.COMPLETED
+        if checked != known.checked:
+            change["checked"] = checked
+        if item.summary and item.summary != known.name:
+            line = self.read_line(item.summary)
+            change["name"] = line.name
+            if line.quantity != 1 or line.unit:
+                change |= {"quantity": line.quantity, "unit": line.unit}
+        if (item.description or None) != self._describe(known):
+            amount, note = _read_description(item.description)
+            shown, _ = _read_description(self._describe(known))
+            if note != known.note:
+                change["note"] = note
+            if amount != shown:
+                quantity, unit = amount or (1, "")
+                change |= {"quantity": quantity, "unit": unit}
+        if change:
+            await self.coordinator.async_do(
+                "PATCH", self._path(f"/items/{known.id}"), change, lists=[self.thing_id]
             )
-        await self.coordinator.async_request_refresh()
-
-    def _raw_item(self, item_id: str) -> dict[str, Any]:
-        """Return the item as the server last sent it."""
-        for item in group_data(self.coordinator, self.group_id).get("lists", []):
-            if str(item.get("id")) == self.list_id:
-                for value in item.get("items", []):
-                    if str(value.get("id")) == item_id:
-                        return value
-        return {}
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
-        for uid in uids:
-            await self.coordinator.client.delete_item(
-                self.list_id, str(uid), group_id=self.group_id
-            )
-        await self.coordinator.async_request_refresh()
-
-    @property
-    def device_info(self):
-        return group_device_info(self.coordinator, self.group_id)
-
-
-class MitlistChoresTodo(
-    CoordinatorEntity[MitlistDataUpdateCoordinator], TodoListEntity
-):
-    """Expose due chores in the same native todo UI as shopping lists."""
-
-    _attr_has_entity_name = True
-    _attr_supported_features = TodoListEntityFeature.UPDATE_TODO_ITEM
-
-    def __init__(
-        self, coordinator: MitlistDataUpdateCoordinator, group_id: str
-    ) -> None:
-        super().__init__(coordinator)
-        self.group_id = group_id
-        self._attr_unique_id = (
-            f"{DOMAIN}_{coordinator.entry.entry_id}_{group_id}_chores_todo"
+        """Take lines off the list."""
+        client, household = self.coordinator.client, self.coordinator.household_id
+        answers = await asyncio.gather(
+            *(client.request("DELETE", self._path(f"/items/{uid}"), household) for uid in uids),
+            return_exceptions=True,
         )
-        self._attr_name = "Chores"
+        await self.coordinator.async_read((), [self.thing_id])
+        for answer in answers:
+            if isinstance(answer, MitlistRequestError) and answer.status == 404:
+                # Somebody else was faster.
+                continue
+            if isinstance(answer, MitlistError):
+                raise self.coordinator.explain(answer) from answer
+
+    async def async_move_todo_item(self, uid: str, previous_uid: str | None = None) -> None:
+        """Put a line after another one, or first."""
+        order = [item.id for item in self._list.items if item.id != uid]
+        order.insert(order.index(previous_uid) + 1 if previous_uid in order else 0, uid)
+        await self.coordinator.async_do(
+            "POST", self._path("/reorder"), {"item_ids": order}, lists=[self.thing_id]
+        )
+
+
+def _read_description(text: str | None) -> tuple[tuple[float, str] | None, str]:
+    """Read the amount on the first line and the note under it."""
+    lines = (text or "").strip().splitlines()
+    amount = read_amount(lines[0]) if lines else None
+    return amount, "\n".join(lines[1:] if amount else lines).strip()
+
+
+class ChoresTodo(MitlistEntity, TodoListEntity):
+    """The chores: every open turn, and what was done today."""
+
+    area = Area.CHORES
+    _attr_translation_key = "chores"
+
+    def __init__(self, coordinator: HouseholdCoordinator) -> None:
+        """Offer only what the token may do."""
+        super().__init__(coordinator, "chores")
+        if coordinator.may_write[Area.CHORES]:
+            self._attr_supported_features = (
+                TodoListEntityFeature.UPDATE_TODO_ITEM
+                | TodoListEntityFeature.SET_DUE_DATE_ON_ITEM
+                # The dialog sends a line back whole, and one field that is not
+                # offered here would refuse all of it.
+                | TodoListEntityFeature.SET_DUE_DATETIME_ON_ITEM
+                | TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM
+            )
 
     @property
     def todo_items(self) -> list[TodoItem]:
-        items: list[TodoItem] = []
-        for current in group_data(self.coordinator, self.group_id).get("chores", []):
-            chore = current.get("chore", current)
-            chore_id = chore.get("id")
-            assignment = current.get("pending_assignment")
-            if not chore_id or not assignment:
-                continue
-            items.append(
-                TodoItem(
-                    uid=str(chore_id),
-                    summary=item_name(chore, "Chore"),
-                    status=TodoItemStatus.NEEDS_ACTION,
-                    due=_parse_datetime(assignment.get("due_date")),
-                    description=chore.get("description"),
-                )
+        """Return the open turns by day, then what is done."""
+        today, zone = self.data.today, self.data.household.zone
+        chores = sorted(
+            self.data.chores.values(),
+            key=lambda c: (c.due is None, c.due.timestamp() if c.due else 0, c.name),
+        )
+        return [
+            TodoItem(
+                uid=chore.turn.id if chore.turn else chore.id,
+                summary=chore.name,
+                status=TodoItemStatus.NEEDS_ACTION,
+                due=chore.due if chore.hourly else chore.due_day,
+                description=self._describe(chore, chore.turn.person_id if chore.turn else None),
             )
-        return items
+            for chore in chores
+            if chore.open_on(today, zone)
+        ] + [
+            TodoItem(
+                uid=chore.last.id,
+                summary=chore.name,
+                status=TodoItemStatus.COMPLETED,
+                completed=chore.last.done_at,
+                description=self._describe(chore, chore.last.person_id),
+            )
+            for chore in chores
+            if chore.last and chore.done_on(today, zone)
+        ]
+
+    def _describe(self, chore: Chore, person_id: str | None) -> str | None:
+        lines = (self.data.person(person_id), chore.description)
+        return "\n".join(line for line in lines if line) or None
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
-        raw = next(
-            (
-                current
-                for current in group_data(self.coordinator, self.group_id).get(
-                    "chores", []
-                )
-                if str(current.get("chore", current).get("id")) == str(item.uid)
-            ),
-            None,
+        """Do a turn, take it back, or move it to another day."""
+        shown = next((i for i in self.todo_items if i.uid == item.uid), None)
+        if shown is None:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="turn_gone")
+        if (item.summary, item.description or None) != (shown.summary, shown.description):
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="chore_fixed")
+        chore = next(
+            c
+            for c in self.data.chores.values()
+            if item.uid in (c.id, c.turn and c.turn.id, c.last and c.last.id)
         )
-        if raw is not None:
-            action = "complete" if item.status == TodoItemStatus.COMPLETED else "undo"
-            await self.coordinator.client.chore_action(
-                str(item.uid), action, group_id=self.group_id
-            )
-            await self.coordinator.async_request_refresh()
-
-    @property
-    def device_info(self):
-        return group_device_info(self.coordinator, self.group_id)
-
-
-def _item_amount(item: dict[str, Any]) -> str:
-    quantity = item.get("quantity")
-    if quantity and quantity != 1:
-        return f"{quantity:g} {item.get('unit') or ''}".strip()
-    return ""
-
-
-def _list_item_description(item: dict[str, Any]) -> str | None:
-    """Show an item's amount and note, as Home Assistant has one field for both."""
-    parts = (_item_amount(item), str(item.get("note") or ""))
-    return " · ".join(part for part in parts if part) or None
-
-
-def _item_changes(current: dict[str, Any], item: TodoItem) -> dict[str, Any]:
-    """Return only what a person changed.
-
-    Home Assistant hands back the whole item, its description too. That starts
-    with the amount, which is no part of the note and must not be saved in it.
-    """
-    changes: dict[str, Any] = {}
-    if item.summary and item.summary != item_name(current, ""):
-        changes["name"] = item.summary
-    checked = item.status == TodoItemStatus.COMPLETED
-    if checked != bool(current.get("checked", False)) or not current:
-        changes["checked"] = checked
-    if current and (item.description or None) != _list_item_description(current):
-        note = item.description or ""
-        if amount := _item_amount(current):
-            note = note.removeprefix(amount).removeprefix(" · ")
-        changes["note"] = note
-    return changes
-
-
-def _parse_datetime(value: Any) -> datetime | None:
-    if not value:
-        return None
-    if isinstance(value, datetime):
-        return value
-    try:
-        return datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
+        if (
+            item.due
+            and item.status == TodoItemStatus.NEEDS_ACTION
+            and item.due not in (chore.due_day, chore.due and chore.due.replace(microsecond=0))
+        ):
+            await async_move_chore(self.coordinator, chore, day=item.due)
+        if item.status == shown.status:
+            return
+        if item.status == TodoItemStatus.COMPLETED:
+            await async_finish_chore(self.coordinator, chore)
+        else:
+            await async_undo_chore(self.coordinator, chore)
