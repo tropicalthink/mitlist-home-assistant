@@ -2,46 +2,716 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect Mitlist",
-        "description": "Enter the Mitlist API URL and the one-time integration token created in Mitlist.",
+        "title": "Connect mitlist",
+        "description": "In the mitlist app, open **You → Connections → Integrations**, create a Home Assistant connection and copy its token.",
         "data": {
-          "base_url": "API URL",
-          "token": "Integration token",
-          "verify_ssl": "Verify TLS certificate"
+          "url": "Server address",
+          "token": "Connection token",
+          "verify_ssl": "Check the certificate"
+        },
+        "data_description": {
+          "url": "Leave it as it is unless your household runs its own mitlist server.",
+          "token": "mitlist shows it once, when the connection is created. It decides what Home Assistant may see and change.",
+          "verify_ssl": "Turn this off only for your own server with a self-signed certificate."
         }
       },
-      "reauth": {
-        "title": "Reconnect Mitlist",
-        "description": "The Mitlist integration token was rejected. Create a replacement connection token in Mitlist.",
-        "data": {"token": "Integration token"}
+      "reconfigure": {
+        "data": {
+          "url": "Server address",
+          "token": "Connection token",
+          "verify_ssl": "Check the certificate"
+        },
+        "data_description": {
+          "url": "Leave it as it is unless your household runs its own mitlist server.",
+          "token": "Leave it empty to keep the one you have.",
+          "verify_ssl": "Turn this off only for your own server with a self-signed certificate."
+        },
+        "title": "Change the connection",
+        "description": "A new token comes from **You → Connections → Integrations** in the mitlist app and has to cover the same households."
+      },
+      "households": {
+        "title": "Which households?",
+        "data": {
+          "households": "Households"
+        },
+        "data_description": {
+          "households": "Each one becomes a device."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Connect again",
+        "description": "The connection of **{title}** was removed in mitlist. Create a new one under **You → Connections → Integrations** in the mitlist app and paste its token.",
+        "data": {
+          "token": "Connection token"
+        },
+        "data_description": {
+          "token": "mitlist shows it once, when the connection is created. It decides what Home Assistant may see and change."
+        }
       }
     },
     "error": {
-      "invalid_auth": "The integration token was rejected.",
-      "cannot_connect": "Unable to connect to Mitlist.",
-      "no_households": "This Mitlist account does not have an available household."
+      "cannot_connect": "No mitlist server answers at this address.",
+      "invalid_url": "This is not an address. It looks like mitlist.example.com.",
+      "invalid_auth": "mitlist does not know this token.",
+      "no_households": "This token reaches no household.",
+      "other_households": "This token is for other households.",
+      "choose_one": "Choose at least one household.",
+      "unknown": "mitlist gave an unexpected answer. The log says more."
     },
     "abort": {
-      "already_configured": "This Mitlist account is already configured.",
-      "reauth_successful": "Mitlist was reconnected."
+      "already_configured": "These households are already here.",
+      "reauth_successful": "Connected again.",
+      "reconfigure_successful": "The connection was changed."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Mitlist options",
+        "title": "Which households?",
         "data": {
-          "groups": "Households",
-          "domains": "Data domains",
-          "enable_finance": "Include finance data",
-          "enable_sse": "Use live updates",
-          "verify_ssl": "Verify TLS certificate",
-          "scan_interval": "Polling fallback interval (seconds)"
+          "households": "Households"
+        },
+        "data_description": {
+          "households": "A household you take out loses its device here. Nothing changes in mitlist."
         }
       }
     },
     "error": {
-      "select_household": "Select at least one household."
+      "choose_one": "Choose at least one household."
+    },
+    "abort": {
+      "cannot_connect": "No mitlist server answers at this address.",
+      "invalid_auth": "mitlist does not know this token.",
+      "no_households": "This token reaches no household.",
+      "unknown": "mitlist gave an unexpected answer. The log says more."
+    }
+  },
+  "issues": {
+    "no_household": {
+      "title": "{title}: no household left",
+      "description": "The person whose token this is no longer lives in the household, or it was deleted.\n\nIf somebody else still lives there, ask them for a token and enter it with **Reconfigure** on the mitlist integration. Otherwise delete the entry."
+    }
+  },
+  "entity": {
+    "todo": {
+      "chores": {
+        "name": "Chores"
+      }
+    },
+    "calendar": {
+      "meals": {
+        "name": "Meals"
+      },
+      "chores": {
+        "name": "Chores"
+      },
+      "reminders": {
+        "name": "Reminders"
+      },
+      "bills": {
+        "name": "Bills"
+      },
+      "away": {
+        "name": "Time away"
+      }
+    },
+    "binary_sensor": {
+      "shopping": {
+        "name": "Shopping now",
+        "state_attributes": {
+          "people": {
+            "name": "People"
+          },
+          "lists": {
+            "name": "Lists"
+          }
+        }
+      },
+      "live_updates": {
+        "name": "Live updates"
+      }
+    },
+    "button": {
+      "chore_done": {
+        "name": "{chore} done"
+      }
+    },
+    "notify": {
+      "pinwall": {
+        "name": "Pinwall"
+      }
+    },
+    "sensor": {
+      "dinner_tonight": {
+        "name": "Dinner tonight",
+        "state": {
+          "nothing_planned": "Nothing planned",
+          "leftovers": "Leftovers",
+          "eating_out": "Eating out"
+        },
+        "state_attributes": {
+          "cook": {
+            "name": "Cook"
+          },
+          "servings": {
+            "name": "Servings"
+          },
+          "note": {
+            "name": "Note"
+          }
+        }
+      },
+      "dinner_tomorrow": {
+        "name": "Dinner tomorrow",
+        "state": {
+          "nothing_planned": "Nothing planned",
+          "leftovers": "Leftovers",
+          "eating_out": "Eating out"
+        },
+        "state_attributes": {
+          "cook": {
+            "name": "Cook"
+          },
+          "servings": {
+            "name": "Servings"
+          },
+          "note": {
+            "name": "Note"
+          }
+        }
+      },
+      "chores_due_today": {
+        "name": "Chores due today",
+        "state_attributes": {
+          "chores": {
+            "name": "Chores"
+          }
+        }
+      },
+      "person_chores": {
+        "name": "Chores due today: {person}",
+        "state_attributes": {
+          "chores": {
+            "name": "Chores"
+          }
+        }
+      },
+      "chore_due": {
+        "name": "{chore} due"
+      },
+      "chore_turn": {
+        "state": {
+          "anyone": "Anyone"
+        },
+        "state_attributes": {
+          "due": {
+            "name": "Due"
+          },
+          "due_today": {
+            "name": "Due today"
+          },
+          "late": {
+            "name": "Late"
+          },
+          "next": {
+            "name": "Next"
+          },
+          "last_done": {
+            "name": "Last done"
+          },
+          "last_done_by": {
+            "name": "Last done by"
+          }
+        }
+      },
+      "balance": {
+        "name": "Balance: {person}"
+      },
+      "spent_this_month": {
+        "name": "Spent this month"
+      },
+      "payments_to_confirm": {
+        "name": "Payments to confirm",
+        "state_attributes": {
+          "payments": {
+            "name": "Payments"
+          }
+        }
+      }
+    },
+    "event": {
+      "lists": {
+        "name": "List activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "item_added": "Item added",
+              "item_checked": "Item ticked off"
+            }
+          }
+        }
+      },
+      "chores": {
+        "name": "Chore activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "done": "Done",
+              "skipped": "Skipped",
+              "moved": "Moved to another day",
+              "handed_on": "Handed on"
+            }
+          }
+        }
+      },
+      "meals": {
+        "name": "Meal activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "meal_planned": "Meal planned",
+              "recipe_added": "Recipe added"
+            }
+          }
+        }
+      },
+      "money": {
+        "name": "Money activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "expense_added": "Expense added",
+              "expense_changed": "Expense changed",
+              "expense_deleted": "Expense deleted",
+              "payment_sent": "Payment recorded",
+              "payment_confirmed": "Payment confirmed",
+              "payment_declined": "Payment declined"
+            }
+          }
+        }
+      },
+      "pinwall": {
+        "name": "Pinwall activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "note_pinned": "Note pinned"
+            }
+          }
+        }
+      },
+      "household": {
+        "name": "Household activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "joined": "Moved in",
+              "returned": "Back again",
+              "left": "Moved out",
+              "removed": "Removed",
+              "away": "Away for a while"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "mitlist does not accept the token any more. Connect again."
+    },
+    "cannot_connect": {
+      "message": "mitlist does not answer: {error}"
+    },
+    "household_gone": {
+      "message": "The token no longer reaches this household."
+    },
+    "not_allowed": {
+      "message": "The connection may not do this. Create one in mitlist that may."
+    },
+    "refused": {
+      "message": "mitlist said no: {error}"
+    },
+    "line_gone": {
+      "message": "This line is no longer on the list."
+    },
+    "turn_gone": {
+      "message": "This turn is over."
+    },
+    "chore_fixed": {
+      "message": "Change a chore’s name and notes in mitlist."
+    },
+    "no_turn": {
+      "message": "This chore is nobody’s in particular, so there is no turn to skip or move."
+    },
+    "past_day": {
+      "message": "A chore cannot move to a day that is over."
+    },
+    "move_where": {
+      "message": "Say which day, which person, or both."
+    },
+    "already_done": {
+      "message": "{chore} was already done today."
+    },
+    "which_household": {
+      "message": "There is more than one household. Choose one."
+    },
+    "unknown_household": {
+      "message": "This device is not a mitlist household that is connected."
+    },
+    "not_loaded": {
+      "message": "mitlist is not connected."
+    },
+    "unknown_person": {
+      "message": "Nobody here is called {name}. There are: {people}."
+    },
+    "who_are_you": {
+      "message": "This server does not say whose token this is. Name the person."
+    },
+    "unknown_recipe": {
+      "message": "There is no recipe called {name}."
+    },
+    "which_recipe": {
+      "message": "{name} could be: {recipes}."
+    },
+    "which_meal": {
+      "message": "Choose a recipe, leftovers or eating out."
+    },
+    "old_server": {
+      "message": "This mitlist server is too old for that. Update it."
+    },
+    "away_backwards": {
+      "message": "The last day is before the first."
+    },
+    "not_a_list": {
+      "message": "Choose a mitlist list."
+    },
+    "not_a_chore": {
+      "message": "Choose the sensor of a chore."
+    },
+    "missing_or_servings": {
+      "message": "What is missing is always added for the recipe’s own servings."
+    }
+  },
+  "selector": {
+    "slot": {
+      "options": {
+        "breakfast": "Breakfast",
+        "lunch": "Lunch",
+        "dinner": "Dinner",
+        "snack": "Snack"
+      }
+    },
+    "meal": {
+      "options": {
+        "leftovers": "Leftovers",
+        "out": "Eating out"
+      }
+    },
+    "category": {
+      "options": {
+        "groceries": "Groceries",
+        "dining": "Dining",
+        "transport": "Transport",
+        "utilities": "Utilities",
+        "household": "Household",
+        "entertainment": "Entertainment",
+        "health": "Health",
+        "other": "Other"
+      }
+    },
+    "answer": {
+      "options": {
+        "confirm": "Confirm",
+        "decline": "Decline"
+      }
+    },
+    "list_type": {
+      "options": {
+        "shopping": "Shopping",
+        "todo": "To-do",
+        "custom": "Custom"
+      }
+    }
+  },
+  "services": {
+    "add_items": {
+      "name": "Add to a list",
+      "description": "Puts one or more things on a mitlist list. On a shopping list, \"2 l milk\" becomes two litres of milk, and a thing already there gets the amount added.",
+      "fields": {
+        "items": {
+          "name": "Items",
+          "description": "One per line."
+        },
+        "quantity": {
+          "name": "Quantity",
+          "description": "For every item, instead of what its text says."
+        },
+        "unit": {
+          "name": "Unit",
+          "description": "Such as l, kg or packs."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Stands under every item."
+        }
+      }
+    },
+    "create_list": {
+      "name": "Create a list",
+      "description": "Makes a new list. Its to-do entity appears by itself.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "What the list is called."
+        },
+        "type": {
+          "name": "Kind",
+          "description": "A shopping list reads amounts."
+        },
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
+    },
+    "skip_chore": {
+      "name": "Skip a turn",
+      "description": "Skips the open turn of a chore. The next one is somebody else’s, or on the next day.",
+      "fields": {
+        "reason": {
+          "name": "Reason",
+          "description": "For the household to read."
+        }
+      }
+    },
+    "move_chore": {
+      "name": "Move a chore",
+      "description": "Gives the open turn another day, another person, or both.",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "Today or later."
+        },
+        "person": {
+          "name": "Person",
+          "description": "A name as it stands in mitlist. The first name is enough when only one person has it."
+        }
+      }
+    },
+    "add_chore_supplies": {
+      "name": "Shop for a chore",
+      "description": "Puts what a chore needs on a list.",
+      "fields": {
+        "list": {
+          "name": "List",
+          "description": "Where the supplies go."
+        }
+      }
+    },
+    "plan_meal": {
+      "name": "Plan a meal",
+      "description": "Plans a recipe, leftovers or eating out. Tonight’s dinner unless you say otherwise.",
+      "fields": {
+        "recipe": {
+          "name": "Recipe",
+          "description": "Its title, or a part of it that no other recipe has."
+        },
+        "meal": {
+          "name": "Or",
+          "description": "Leftovers can name the recipe they are from."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Today when left empty."
+        },
+        "slot": {
+          "name": "Meal",
+          "description": "Dinner when left empty."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "As the recipe says when left empty."
+        },
+        "cook": {
+          "name": "Cook",
+          "description": "A name as it stands in mitlist. The first name is enough when only one person has it."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Up to 200 characters."
+        },
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
+    },
+    "get_recipes": {
+      "name": "Get recipes",
+      "description": "Answers with the household’s recipes: title, servings, minutes, tags and where each is from.",
+      "fields": {
+        "search": {
+          "name": "Search",
+          "description": "Only recipes with these words."
+        },
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
+    },
+    "add_recipe_to_list": {
+      "name": "Shop for a recipe",
+      "description": "Puts a recipe’s ingredients on a list.",
+      "fields": {
+        "recipe": {
+          "name": "Recipe",
+          "description": "Its title, or a part of it that no other recipe has."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "As the recipe says when left empty."
+        },
+        "only_missing": {
+          "name": "Only what is missing",
+          "description": "Leaves out what is already on the list."
+        }
+      }
+    },
+    "shop_for_meals": {
+      "name": "Shop for the planned meals",
+      "description": "Puts the ingredients of the coming days’ meals on a list. What is on the list already stays as it is.",
+      "fields": {
+        "from": {
+          "name": "From",
+          "description": "Today when left empty."
+        },
+        "days": {
+          "name": "Days",
+          "description": "How many days, the first included."
+        }
+      }
+    },
+    "add_expense": {
+      "name": "Add an expense",
+      "description": "Adds an expense in the household’s currency, split equally.",
+      "fields": {
+        "description": {
+          "name": "What for",
+          "description": "Such as Electricity."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Such as 12.50."
+        },
+        "paid_by": {
+          "name": "Paid by",
+          "description": "The person whose connection this is when left empty."
+        },
+        "split_between": {
+          "name": "Split between",
+          "description": "Names. Everyone when left empty."
+        },
+        "category": {
+          "name": "Category",
+          "description": "For the month’s summary."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Today when left empty."
+        },
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
+    },
+    "record_payment": {
+      "name": "Record a payment",
+      "description": "Records money that went from one person to another. The other side confirms it. The person whose connection this is has to be one of the two.",
+      "fields": {
+        "amount": {
+          "name": "Amount",
+          "description": "Such as 12.50."
+        },
+        "to": {
+          "name": "To",
+          "description": "A name as it stands in mitlist. The first name is enough when only one person has it."
+        },
+        "from": {
+          "name": "From",
+          "description": "The person whose connection this is when left empty."
+        },
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
+    },
+    "answer_payment": {
+      "name": "Answer a payment",
+      "description": "Confirms or declines a payment somebody recorded with the person whose connection this is.",
+      "fields": {
+        "payment_id": {
+          "name": "Payment",
+          "description": "From the Payment recorded event or the Payments to confirm sensor."
+        },
+        "answer": {
+          "name": "Answer",
+          "description": "Whether the money arrived."
+        },
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
+    },
+    "pin_note": {
+      "name": "Pin a note",
+      "description": "Pins a note on the pinwall, with a reminder for the household if you want one.",
+      "fields": {
+        "note": {
+          "name": "Note",
+          "description": "What it says."
+        },
+        "remind_at": {
+          "name": "Remind at",
+          "description": "When mitlist reminds everyone of it."
+        },
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
+    },
+    "set_away": {
+      "name": "I am away",
+      "description": "Sets time away for the person whose connection this is. Their chores of those days go to the others.",
+      "fields": {
+        "from": {
+          "name": "First day",
+          "description": "Today when left empty."
+        },
+        "until": {
+          "name": "Last day",
+          "description": "The last whole day away."
+        },
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
+    },
+    "end_away": {
+      "name": "I am back",
+      "description": "Ends the time away of the person whose connection this is.",
+      "fields": {
+        "household": {
+          "name": "Household",
+          "description": "Only needed when there is more than one."
+        }
+      }
     }
   }
 }

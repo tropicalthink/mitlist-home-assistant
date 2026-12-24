@@ -1,0 +1,156 @@
+{
+  "entity": {
+    "todo": {
+      "chores": {
+        "default": "mdi:broom"
+      },
+      "list": {
+        "default": "mdi:cart-outline"
+      }
+    },
+    "calendar": {
+      "meals": {
+        "default": "mdi:silverware-fork-knife"
+      },
+      "chores": {
+        "default": "mdi:broom"
+      },
+      "reminders": {
+        "default": "mdi:bell-outline"
+      },
+      "bills": {
+        "default": "mdi:receipt-text-outline"
+      },
+      "away": {
+        "default": "mdi:bag-suitcase-outline"
+      }
+    },
+    "binary_sensor": {
+      "shopping": {
+        "default": "mdi:cart-off",
+        "state": {
+          "on": "mdi:cart-arrow-down"
+        }
+      }
+    },
+    "button": {
+      "chore_done": {
+        "default": "mdi:check-circle-outline"
+      }
+    },
+    "notify": {
+      "pinwall": {
+        "default": "mdi:pin-outline"
+      }
+    },
+    "sensor": {
+      "dinner_tonight": {
+        "default": "mdi:silverware-fork-knife",
+        "state": {
+          "nothing_planned": "mdi:silverware-clean",
+          "leftovers": "mdi:fridge-outline",
+          "eating_out": "mdi:storefront-outline"
+        }
+      },
+      "dinner_tomorrow": {
+        "default": "mdi:silverware-fork-knife"
+      },
+      "chores_due_today": {
+        "default": "mdi:broom"
+      },
+      "person_chores": {
+        "default": "mdi:account-clock-outline"
+      },
+      "chore_turn": {
+        "default": "mdi:account-arrow-right-outline"
+      },
+      "chore_due": {
+        "default": "mdi:calendar-check-outline"
+      },
+      "balance": {
+        "default": "mdi:scale-balance"
+      },
+      "spent_this_month": {
+        "default": "mdi:cash-multiple"
+      },
+      "payments_to_confirm": {
+        "default": "mdi:cash-check"
+      }
+    },
+    "event": {
+      "lists": {
+        "default": "mdi:cart-outline",
+        "state_attributes": {
+          "event_type": {
+            "default": "mdi:cart-plus",
+            "state": {
+              "item_checked": "mdi:cart-check"
+            }
+          }
+        }
+      },
+      "chores": {
+        "default": "mdi:broom"
+      },
+      "meals": {
+        "default": "mdi:silverware-fork-knife"
+      },
+      "money": {
+        "default": "mdi:cash"
+      },
+      "pinwall": {
+        "default": "mdi:pin-outline"
+      },
+      "household": {
+        "default": "mdi:home-account"
+      }
+    }
+  },
+  "services": {
+    "add_items": {
+      "service": "mdi:cart-plus"
+    },
+    "create_list": {
+      "service": "mdi:playlist-plus"
+    },
+    "skip_chore": {
+      "service": "mdi:skip-next"
+    },
+    "move_chore": {
+      "service": "mdi:calendar-arrow-right"
+    },
+    "add_chore_supplies": {
+      "service": "mdi:spray-bottle"
+    },
+    "plan_meal": {
+      "service": "mdi:silverware-fork-knife"
+    },
+    "get_recipes": {
+      "service": "mdi:book-open-variant"
+    },
+    "add_recipe_to_list": {
+      "service": "mdi:cart-arrow-down"
+    },
+    "shop_for_meals": {
+      "service": "mdi:cart-variant"
+    },
+    "add_expense": {
+      "service": "mdi:cash-plus"
+    },
+    "record_payment": {
+      "service": "mdi:cash-fast"
+    },
+    "answer_payment": {
+      "service": "mdi:cash-check"
+    },
+    "pin_note": {
+      "service": "mdi:pin-outline"
+    },
+    "set_away": {
+      "service": "mdi:bag-suitcase-outline"
+    },
+    "end_away": {
+      "service": "mdi:home-import-outline"
+    }
+  }
+}

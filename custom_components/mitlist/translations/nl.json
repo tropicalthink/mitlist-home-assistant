@@ -1,0 +1,717 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "mitlist koppelen",
+        "description": "Open in de mitlist-app **Profiel → Verbindingen → Integraties**, maak een Home Assistant-verbinding en kopieer het token.",
+        "data": {
+          "url": "Serveradres",
+          "token": "Verbindingstoken",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Laat dit zo, tenzij je huishouden een eigen mitlist-server heeft.",
+          "token": "mitlist toont het één keer, bij het maken van de verbinding. Het bepaalt wat Home Assistant mag zien en wijzigen.",
+          "verify_ssl": "Zet dit alleen uit voor je eigen server met een zelfondertekend certificaat."
+        }
+      },
+      "reconfigure": {
+        "data": {
+          "url": "Serveradres",
+          "token": "Verbindingstoken",
+          "verify_ssl": "Certificaat controleren"
+        },
+        "data_description": {
+          "url": "Laat dit zo, tenzij je huishouden een eigen mitlist-server heeft.",
+          "token": "Laat leeg om het huidige te houden.",
+          "verify_ssl": "Zet dit alleen uit voor je eigen server met een zelfondertekend certificaat."
+        },
+        "title": "Verbinding wijzigen",
+        "description": "Een nieuw token maak je in de mitlist-app onder **Profiel → Verbindingen → Integraties**. Het moet voor dezelfde huishoudens gelden."
+      },
+      "households": {
+        "title": "Welke huishoudens?",
+        "data": {
+          "households": "Huishoudens"
+        },
+        "data_description": {
+          "households": "Elk huishouden wordt een apparaat."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Opnieuw koppelen",
+        "description": "De verbinding van **{title}** is in mitlist verwijderd. Maak in de mitlist-app onder **Profiel → Verbindingen → Integraties** een nieuwe en plak het token.",
+        "data": {
+          "token": "Verbindingstoken"
+        },
+        "data_description": {
+          "token": "mitlist toont het één keer, bij het maken van de verbinding. Het bepaalt wat Home Assistant mag zien en wijzigen."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Op dit adres antwoordt geen mitlist-server.",
+      "invalid_url": "Dit is geen adres. Voorbeeld: mitlist.example.com.",
+      "invalid_auth": "mitlist kent dit token niet.",
+      "no_households": "Dit token geeft toegang tot geen enkel huishouden.",
+      "other_households": "Dit token is voor andere huishoudens.",
+      "choose_one": "Kies minstens één huishouden.",
+      "unknown": "mitlist gaf een onverwacht antwoord. Het logboek zegt meer."
+    },
+    "abort": {
+      "already_configured": "Deze huishoudens zijn er al.",
+      "reauth_successful": "Weer gekoppeld.",
+      "reconfigure_successful": "De verbinding is gewijzigd."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Welke huishoudens?",
+        "data": {
+          "households": "Huishoudens"
+        },
+        "data_description": {
+          "households": "Een huishouden dat je weghaalt, verliest hier zijn apparaat. In mitlist verandert niets."
+        }
+      }
+    },
+    "error": {
+      "choose_one": "Kies minstens één huishouden."
+    },
+    "abort": {
+      "cannot_connect": "Op dit adres antwoordt geen mitlist-server.",
+      "invalid_auth": "mitlist kent dit token niet.",
+      "no_households": "Dit token geeft toegang tot geen enkel huishouden.",
+      "unknown": "mitlist gaf een onverwacht antwoord. Het logboek zegt meer."
+    }
+  },
+  "issues": {
+    "no_household": {
+      "title": "{title}: geen huishouden meer",
+      "description": "De persoon van dit token woont niet meer in het huishouden, of het is verwijderd.\n\nWoont er nog iemand, vraag dan om een token en vul het in via **Opnieuw configureren** bij de mitlist-integratie. Verwijder anders het item."
+    }
+  },
+  "entity": {
+    "todo": {
+      "chores": {
+        "name": "Klusjes"
+      }
+    },
+    "calendar": {
+      "meals": {
+        "name": "Maaltijden"
+      },
+      "chores": {
+        "name": "Klusjes"
+      },
+      "reminders": {
+        "name": "Herinneringen"
+      },
+      "bills": {
+        "name": "Rekeningen"
+      },
+      "away": {
+        "name": "Afwezigheid"
+      }
+    },
+    "binary_sensor": {
+      "shopping": {
+        "name": "Nu boodschappen aan het doen",
+        "state_attributes": {
+          "people": {
+            "name": "Personen"
+          },
+          "lists": {
+            "name": "Lijsten"
+          }
+        }
+      },
+      "live_updates": {
+        "name": "Live bijwerken"
+      }
+    },
+    "button": {
+      "chore_done": {
+        "name": "{chore} klaar"
+      }
+    },
+    "notify": {
+      "pinwall": {
+        "name": "Prikbord"
+      }
+    },
+    "sensor": {
+      "dinner_tonight": {
+        "name": "Avondeten vandaag",
+        "state": {
+          "nothing_planned": "Niets gepland",
+          "leftovers": "Restjes",
+          "eating_out": "Uit eten"
+        },
+        "state_attributes": {
+          "cook": {
+            "name": "Wie kookt"
+          },
+          "servings": {
+            "name": "Porties"
+          },
+          "note": {
+            "name": "Notitie"
+          }
+        }
+      },
+      "dinner_tomorrow": {
+        "name": "Avondeten morgen",
+        "state": {
+          "nothing_planned": "Niets gepland",
+          "leftovers": "Restjes",
+          "eating_out": "Uit eten"
+        },
+        "state_attributes": {
+          "cook": {
+            "name": "Wie kookt"
+          },
+          "servings": {
+            "name": "Porties"
+          },
+          "note": {
+            "name": "Notitie"
+          }
+        }
+      },
+      "chores_due_today": {
+        "name": "Klusjes voor vandaag",
+        "state_attributes": {
+          "chores": {
+            "name": "Klusjes"
+          }
+        }
+      },
+      "person_chores": {
+        "name": "Klusjes voor vandaag: {person}",
+        "state_attributes": {
+          "chores": {
+            "name": "Klusjes"
+          }
+        }
+      },
+      "chore_due": {
+        "name": "{chore}: datum"
+      },
+      "chore_turn": {
+        "state": {
+          "anyone": "Iedereen"
+        },
+        "state_attributes": {
+          "due": {
+            "name": "Voor"
+          },
+          "due_today": {
+            "name": "Vandaag"
+          },
+          "late": {
+            "name": "Te laat"
+          },
+          "next": {
+            "name": "Hierna"
+          },
+          "last_done": {
+            "name": "Laatst gedaan"
+          },
+          "last_done_by": {
+            "name": "Laatst gedaan door"
+          }
+        }
+      },
+      "balance": {
+        "name": "Saldo: {person}"
+      },
+      "spent_this_month": {
+        "name": "Uitgegeven deze maand"
+      },
+      "payments_to_confirm": {
+        "name": "Te bevestigen betalingen",
+        "state_attributes": {
+          "payments": {
+            "name": "Betalingen"
+          }
+        }
+      }
+    },
+    "event": {
+      "lists": {
+        "name": "Lijsten: nieuws",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "item_added": "Toegevoegd",
+              "item_checked": "Afgevinkt"
+            }
+          }
+        }
+      },
+      "chores": {
+        "name": "Klusjes: nieuws",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "done": "Klaar",
+              "skipped": "Overgeslagen",
+              "moved": "Verplaatst",
+              "handed_on": "Doorgegeven"
+            }
+          }
+        }
+      },
+      "meals": {
+        "name": "Maaltijden: nieuws",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "meal_planned": "Maaltijd gepland",
+              "recipe_added": "Recept toegevoegd"
+            }
+          }
+        }
+      },
+      "money": {
+        "name": "Geld: nieuws",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "expense_added": "Uitgave toegevoegd",
+              "expense_changed": "Uitgave gewijzigd",
+              "expense_deleted": "Uitgave verwijderd",
+              "payment_sent": "Betaling genoteerd",
+              "payment_confirmed": "Betaling bevestigd",
+              "payment_declined": "Betaling afgewezen"
+            }
+          }
+        }
+      },
+      "pinwall": {
+        "name": "Prikbord: nieuws",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "note_pinned": "Notitie geprikt"
+            }
+          }
+        }
+      },
+      "household": {
+        "name": "Huishouden: nieuws",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "joined": "Ingetrokken",
+              "returned": "Weer terug",
+              "left": "Vertrokken",
+              "removed": "Verwijderd",
+              "away": "Even weg"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "mitlist accepteert het token niet meer. Koppel opnieuw."
+    },
+    "cannot_connect": {
+      "message": "mitlist antwoordt niet: {error}"
+    },
+    "household_gone": {
+      "message": "Het token geeft geen toegang meer tot dit huishouden."
+    },
+    "not_allowed": {
+      "message": "De verbinding mag dit niet. Maak in mitlist een verbinding die dit wel mag."
+    },
+    "refused": {
+      "message": "mitlist weigerde: {error}"
+    },
+    "line_gone": {
+      "message": "Deze regel staat niet meer op de lijst."
+    },
+    "turn_gone": {
+      "message": "Deze beurt is voorbij."
+    },
+    "chore_fixed": {
+      "message": "De naam en notities van een taak wijzig je in mitlist."
+    },
+    "no_turn": {
+      "message": "Dit klusje is van niemand in het bijzonder, dus er is geen beurt om over te slaan of te verplaatsen."
+    },
+    "past_day": {
+      "message": "Een klusje kan niet naar een dag die voorbij is."
+    },
+    "move_where": {
+      "message": "Geef de dag, de persoon of allebei op."
+    },
+    "already_done": {
+      "message": "{chore} is vandaag al gedaan."
+    },
+    "which_household": {
+      "message": "Er is meer dan één huishouden. Kies er een."
+    },
+    "unknown_household": {
+      "message": "Dit apparaat is geen gekoppeld mitlist-huishouden."
+    },
+    "not_loaded": {
+      "message": "mitlist is niet gekoppeld."
+    },
+    "unknown_person": {
+      "message": "Niemand hier heet {name}. Er zijn: {people}."
+    },
+    "who_are_you": {
+      "message": "Deze server zegt niet van wie het token is. Noem de persoon."
+    },
+    "unknown_recipe": {
+      "message": "Er is geen recept dat {name} heet."
+    },
+    "which_recipe": {
+      "message": "{name} kan zijn: {recipes}."
+    },
+    "which_meal": {
+      "message": "Kies een recept, restjes of uit eten."
+    },
+    "old_server": {
+      "message": "Deze mitlist-server is hiervoor te oud. Werk hem bij."
+    },
+    "away_backwards": {
+      "message": "De laatste dag ligt voor de eerste."
+    },
+    "not_a_list": {
+      "message": "Kies een mitlist-lijst."
+    },
+    "not_a_chore": {
+      "message": "Kies de sensor van een klusje."
+    },
+    "missing_or_servings": {
+      "message": "Wat ontbreekt, wordt altijd toegevoegd voor de porties van het recept."
+    }
+  },
+  "selector": {
+    "slot": {
+      "options": {
+        "breakfast": "Ontbijt",
+        "lunch": "Lunch",
+        "dinner": "Avondeten",
+        "snack": "Tussendoortje"
+      }
+    },
+    "meal": {
+      "options": {
+        "leftovers": "Restjes",
+        "out": "Uit eten"
+      }
+    },
+    "category": {
+      "options": {
+        "groceries": "Boodschappen",
+        "dining": "Uit eten",
+        "transport": "Vervoer",
+        "utilities": "Gas, water, licht",
+        "household": "Huishouden",
+        "entertainment": "Vrije tijd",
+        "health": "Gezondheid",
+        "other": "Overig"
+      }
+    },
+    "answer": {
+      "options": {
+        "confirm": "Bevestigen",
+        "decline": "Afwijzen"
+      }
+    },
+    "list_type": {
+      "options": {
+        "shopping": "Boodschappen",
+        "todo": "Te doen",
+        "custom": "Aangepast"
+      }
+    }
+  },
+  "services": {
+    "add_items": {
+      "name": "Op een lijst zetten",
+      "description": "Zet een of meer dingen op een mitlist-lijst. Op een boodschappenlijst wordt \"2 l melk\" twee liter melk, en bij wat er al staat komt de hoeveelheid erbij.",
+      "fields": {
+        "items": {
+          "name": "Dingen",
+          "description": "Eén per regel."
+        },
+        "quantity": {
+          "name": "Hoeveelheid",
+          "description": "Voor elk ding, in plaats van wat de tekst zegt."
+        },
+        "unit": {
+          "name": "Eenheid",
+          "description": "Bijvoorbeeld l, kg of pakken."
+        },
+        "note": {
+          "name": "Notitie",
+          "description": "Staat onder elk ding."
+        }
+      }
+    },
+    "create_list": {
+      "name": "Lijst maken",
+      "description": "Maakt een nieuwe lijst. De entiteit verschijnt vanzelf.",
+      "fields": {
+        "name": {
+          "name": "Naam",
+          "description": "Hoe de lijst heet."
+        },
+        "type": {
+          "name": "Soort",
+          "description": "Een boodschappenlijst leest hoeveelheden."
+        },
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "skip_chore": {
+      "name": "Beurt overslaan",
+      "description": "Slaat de open beurt van een klusje over. De volgende is voor iemand anders of op een andere dag.",
+      "fields": {
+        "reason": {
+          "name": "Reden",
+          "description": "Voor het huishouden om te lezen."
+        }
+      }
+    },
+    "move_chore": {
+      "name": "Klusje verplaatsen",
+      "description": "Geeft de open beurt een andere dag, een andere persoon of allebei.",
+      "fields": {
+        "date": {
+          "name": "Datum",
+          "description": "Vandaag of later."
+        },
+        "person": {
+          "name": "Persoon",
+          "description": "Een naam zoals die in mitlist staat. De voornaam is genoeg als maar één persoon die heeft."
+        }
+      }
+    },
+    "add_chore_supplies": {
+      "name": "Benodigdheden kopen",
+      "description": "Zet de benodigdheden van een klusje op een lijst.",
+      "fields": {
+        "list": {
+          "name": "Lijst",
+          "description": "Waar de benodigdheden komen."
+        }
+      }
+    },
+    "plan_meal": {
+      "name": "Maaltijd plannen",
+      "description": "Plant een recept, restjes of uit eten. Het avondeten van vandaag, tenzij je iets anders opgeeft.",
+      "fields": {
+        "recipe": {
+          "name": "Recept",
+          "description": "De titel, of een deel dat geen ander recept heeft."
+        },
+        "meal": {
+          "name": "Of",
+          "description": "Bij restjes kun je het recept noemen waar ze van zijn."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Vandaag als je niets invult."
+        },
+        "slot": {
+          "name": "Maaltijd",
+          "description": "Avondeten als je niets invult."
+        },
+        "servings": {
+          "name": "Porties",
+          "description": "Zoals in het recept als je niets invult."
+        },
+        "cook": {
+          "name": "Wie kookt",
+          "description": "Een naam zoals die in mitlist staat. De voornaam is genoeg als maar één persoon die heeft."
+        },
+        "note": {
+          "name": "Notitie",
+          "description": "Maximaal 200 tekens."
+        },
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "get_recipes": {
+      "name": "Recepten ophalen",
+      "description": "Geeft de recepten van het huishouden: titel, porties, minuten, tags en bron.",
+      "fields": {
+        "search": {
+          "name": "Zoeken",
+          "description": "Alleen recepten met deze woorden."
+        },
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "add_recipe_to_list": {
+      "name": "Boodschappen voor een recept",
+      "description": "Zet de ingrediënten van een recept op een lijst.",
+      "fields": {
+        "recipe": {
+          "name": "Recept",
+          "description": "De titel, of een deel dat geen ander recept heeft."
+        },
+        "servings": {
+          "name": "Porties",
+          "description": "Zoals in het recept als je niets invult."
+        },
+        "only_missing": {
+          "name": "Alleen wat ontbreekt",
+          "description": "Laat weg wat al op de lijst staat."
+        }
+      }
+    },
+    "shop_for_meals": {
+      "name": "Boodschappen voor de geplande maaltijden",
+      "description": "Zet de ingrediënten van de maaltijden van de komende dagen op een lijst. Wat al op de lijst staat, blijft zoals het is.",
+      "fields": {
+        "from": {
+          "name": "Vanaf",
+          "description": "Vandaag als je niets invult."
+        },
+        "days": {
+          "name": "Dagen",
+          "description": "Hoeveel dagen, de eerste meegeteld."
+        }
+      }
+    },
+    "add_expense": {
+      "name": "Uitgave toevoegen",
+      "description": "Voegt een uitgave toe in de munt van het huishouden, gelijk verdeeld.",
+      "fields": {
+        "description": {
+          "name": "Waarvoor",
+          "description": "Bijvoorbeeld Stroom."
+        },
+        "amount": {
+          "name": "Bedrag",
+          "description": "Bijvoorbeeld 12,50."
+        },
+        "paid_by": {
+          "name": "Betaald door",
+          "description": "De persoon van de verbinding als je niets invult."
+        },
+        "split_between": {
+          "name": "Verdelen over",
+          "description": "Namen. Iedereen als je niets invult."
+        },
+        "category": {
+          "name": "Categorie",
+          "description": "Voor het maandoverzicht."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Vandaag als je niets invult."
+        },
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "record_payment": {
+      "name": "Betaling noteren",
+      "description": "Noteert geld dat van de ene naar de andere persoon ging. De ander bevestigt het. De persoon van de verbinding moet een van de twee zijn.",
+      "fields": {
+        "amount": {
+          "name": "Bedrag",
+          "description": "Bijvoorbeeld 12,50."
+        },
+        "to": {
+          "name": "Aan",
+          "description": "Een naam zoals die in mitlist staat. De voornaam is genoeg als maar één persoon die heeft."
+        },
+        "from": {
+          "name": "Van",
+          "description": "De persoon van de verbinding als je niets invult."
+        },
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "answer_payment": {
+      "name": "Betaling beantwoorden",
+      "description": "Bevestigt of weigert een betaling die iemand met de persoon van de verbinding heeft genoteerd.",
+      "fields": {
+        "payment_id": {
+          "name": "Betaling",
+          "description": "Uit de gebeurtenis \"Betaling genoteerd\" of de sensor \"Te bevestigen betalingen\"."
+        },
+        "answer": {
+          "name": "Antwoord",
+          "description": "Of het geld is aangekomen."
+        },
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "pin_note": {
+      "name": "Notitie prikken",
+      "description": "Prikt een notitie op het prikbord, met een herinnering voor het huishouden als je wilt.",
+      "fields": {
+        "note": {
+          "name": "Notitie",
+          "description": "Wat erop staat."
+        },
+        "remind_at": {
+          "name": "Herinneren om",
+          "description": "Wanneer mitlist iedereen eraan herinnert."
+        },
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "set_away": {
+      "name": "Ik ben weg",
+      "description": "Zet de persoon van de verbinding op afwezig. De klusjes van die dagen gaan naar de anderen.",
+      "fields": {
+        "from": {
+          "name": "Eerste dag",
+          "description": "Vandaag als je niets invult."
+        },
+        "until": {
+          "name": "Laatste dag",
+          "description": "De laatste hele dag weg."
+        },
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "end_away": {
+      "name": "Ik ben er weer",
+      "description": "Beëindigt de afwezigheid van de persoon van de verbinding.",
+      "fields": {
+        "household": {
+          "name": "Huishouden",
+          "description": "Alleen nodig als er meer dan één is."
+        }
+      }
+    }
+  }
+}

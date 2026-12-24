@@ -1,0 +1,717 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connecter mitlist",
+        "description": "Dans l'app mitlist, ouvre **Moi → Connexions → Intégrations**, crée une connexion Home Assistant et copie son jeton.",
+        "data": {
+          "url": "Adresse du serveur",
+          "token": "Jeton de connexion",
+          "verify_ssl": "Vérifier le certificat"
+        },
+        "data_description": {
+          "url": "Laisse-la telle quelle, sauf si ton foyer a son propre serveur mitlist.",
+          "token": "mitlist l'affiche une seule fois, à la création de la connexion. Il décide de ce que Home Assistant peut voir et modifier.",
+          "verify_ssl": "À désactiver seulement pour ton propre serveur avec un certificat auto-signé."
+        }
+      },
+      "reconfigure": {
+        "data": {
+          "url": "Adresse du serveur",
+          "token": "Jeton de connexion",
+          "verify_ssl": "Vérifier le certificat"
+        },
+        "data_description": {
+          "url": "Laisse-la telle quelle, sauf si ton foyer a son propre serveur mitlist.",
+          "token": "Laisse vide pour garder le jeton actuel.",
+          "verify_ssl": "À désactiver seulement pour ton propre serveur avec un certificat auto-signé."
+        },
+        "title": "Modifier la connexion",
+        "description": "Un nouveau jeton se crée dans l'app mitlist, sous **Moi → Connexions → Intégrations**. Il doit couvrir les mêmes foyers."
+      },
+      "households": {
+        "title": "Quels foyers ?",
+        "data": {
+          "households": "Foyers"
+        },
+        "data_description": {
+          "households": "Chacun devient un appareil."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnecter",
+        "description": "La connexion de **{title}** a été supprimée dans mitlist. Crées-en une nouvelle dans l'app, sous **Moi → Connexions → Intégrations**, et colle son jeton.",
+        "data": {
+          "token": "Jeton de connexion"
+        },
+        "data_description": {
+          "token": "mitlist l'affiche une seule fois, à la création de la connexion. Il décide de ce que Home Assistant peut voir et modifier."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Aucun serveur mitlist ne répond à cette adresse.",
+      "invalid_url": "Ce n’est pas une adresse. Exemple : mitlist.example.com.",
+      "invalid_auth": "mitlist ne connaît pas ce jeton.",
+      "no_households": "Ce jeton ne donne accès à aucun foyer.",
+      "other_households": "Ce jeton concerne d’autres foyers.",
+      "choose_one": "Choisis au moins un foyer.",
+      "unknown": "mitlist a donné une réponse inattendue. Le journal en dit plus."
+    },
+    "abort": {
+      "already_configured": "Ces foyers sont déjà là.",
+      "reauth_successful": "De nouveau connecté.",
+      "reconfigure_successful": "La connexion a été modifiée."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Quels foyers ?",
+        "data": {
+          "households": "Foyers"
+        },
+        "data_description": {
+          "households": "Un foyer retiré perd son appareil ici. Rien ne change dans mitlist."
+        }
+      }
+    },
+    "error": {
+      "choose_one": "Choisis au moins un foyer."
+    },
+    "abort": {
+      "cannot_connect": "Aucun serveur mitlist ne répond à cette adresse.",
+      "invalid_auth": "mitlist ne connaît pas ce jeton.",
+      "no_households": "Ce jeton ne donne accès à aucun foyer.",
+      "unknown": "mitlist a donné une réponse inattendue. Le journal en dit plus."
+    }
+  },
+  "issues": {
+    "no_household": {
+      "title": "{title} : plus aucun foyer",
+      "description": "La personne à qui appartient le jeton ne vit plus dans le foyer, ou celui-ci a été supprimé.\n\nSi quelqu’un y vit encore, demande-lui un jeton et saisis-le avec **Reconfigurer** dans l’intégration mitlist. Sinon, supprime l’entrée."
+    }
+  },
+  "entity": {
+    "todo": {
+      "chores": {
+        "name": "Tâches"
+      }
+    },
+    "calendar": {
+      "meals": {
+        "name": "Repas"
+      },
+      "chores": {
+        "name": "Tâches"
+      },
+      "reminders": {
+        "name": "Rappels"
+      },
+      "bills": {
+        "name": "Factures"
+      },
+      "away": {
+        "name": "Absences"
+      }
+    },
+    "binary_sensor": {
+      "shopping": {
+        "name": "Fait les courses",
+        "state_attributes": {
+          "people": {
+            "name": "Personnes"
+          },
+          "lists": {
+            "name": "Listes"
+          }
+        }
+      },
+      "live_updates": {
+        "name": "Mises à jour en direct"
+      }
+    },
+    "button": {
+      "chore_done": {
+        "name": "{chore} : fait"
+      }
+    },
+    "notify": {
+      "pinwall": {
+        "name": "Tableau"
+      }
+    },
+    "sensor": {
+      "dinner_tonight": {
+        "name": "Dîner de ce soir",
+        "state": {
+          "nothing_planned": "Rien de prévu",
+          "leftovers": "Restes",
+          "eating_out": "Repas à l'extérieur"
+        },
+        "state_attributes": {
+          "cook": {
+            "name": "Qui cuisine"
+          },
+          "servings": {
+            "name": "Portions"
+          },
+          "note": {
+            "name": "Note"
+          }
+        }
+      },
+      "dinner_tomorrow": {
+        "name": "Dîner de demain",
+        "state": {
+          "nothing_planned": "Rien de prévu",
+          "leftovers": "Restes",
+          "eating_out": "Repas à l'extérieur"
+        },
+        "state_attributes": {
+          "cook": {
+            "name": "Qui cuisine"
+          },
+          "servings": {
+            "name": "Portions"
+          },
+          "note": {
+            "name": "Note"
+          }
+        }
+      },
+      "chores_due_today": {
+        "name": "Tâches du jour",
+        "state_attributes": {
+          "chores": {
+            "name": "Tâches"
+          }
+        }
+      },
+      "person_chores": {
+        "name": "Tâches du jour : {person}",
+        "state_attributes": {
+          "chores": {
+            "name": "Tâches"
+          }
+        }
+      },
+      "chore_due": {
+        "name": "{chore} : échéance"
+      },
+      "chore_turn": {
+        "state": {
+          "anyone": "Tout le monde"
+        },
+        "state_attributes": {
+          "due": {
+            "name": "Échéance"
+          },
+          "due_today": {
+            "name": "À faire aujourd’hui"
+          },
+          "late": {
+            "name": "En retard"
+          },
+          "next": {
+            "name": "Ensuite"
+          },
+          "last_done": {
+            "name": "Fait la dernière fois"
+          },
+          "last_done_by": {
+            "name": "Fait la dernière fois par"
+          }
+        }
+      },
+      "balance": {
+        "name": "Solde : {person}"
+      },
+      "spent_this_month": {
+        "name": "Dépenses du mois"
+      },
+      "payments_to_confirm": {
+        "name": "Paiements à confirmer",
+        "state_attributes": {
+          "payments": {
+            "name": "Paiements"
+          }
+        }
+      }
+    },
+    "event": {
+      "lists": {
+        "name": "Activité des listes",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "item_added": "Article ajouté",
+              "item_checked": "Article coché"
+            }
+          }
+        }
+      },
+      "chores": {
+        "name": "Activité des tâches",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "done": "Fait",
+              "skipped": "Passé",
+              "moved": "Déplacé",
+              "handed_on": "Transmis"
+            }
+          }
+        }
+      },
+      "meals": {
+        "name": "Activité des repas",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "meal_planned": "Repas prévu",
+              "recipe_added": "Recette ajoutée"
+            }
+          }
+        }
+      },
+      "money": {
+        "name": "Activité de l’argent",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "expense_added": "Dépense ajoutée",
+              "expense_changed": "Dépense modifiée",
+              "expense_deleted": "Dépense supprimée",
+              "payment_sent": "Paiement enregistré",
+              "payment_confirmed": "Paiement confirmé",
+              "payment_declined": "Paiement refusé"
+            }
+          }
+        }
+      },
+      "pinwall": {
+        "name": "Activité du tableau",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "note_pinned": "Note épinglée"
+            }
+          }
+        }
+      },
+      "household": {
+        "name": "Activité du foyer",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "joined": "Arrivée",
+              "returned": "De retour",
+              "left": "Départ",
+              "removed": "Retrait",
+              "away": "Absence"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "mitlist n’accepte plus le jeton. Reconnecte-toi."
+    },
+    "cannot_connect": {
+      "message": "mitlist ne répond pas : {error}"
+    },
+    "household_gone": {
+      "message": "Le jeton ne donne plus accès à ce foyer."
+    },
+    "not_allowed": {
+      "message": "La connexion n’en a pas le droit. Crées-en une dans mitlist qui l’a."
+    },
+    "refused": {
+      "message": "mitlist a refusé : {error}"
+    },
+    "line_gone": {
+      "message": "Cette ligne n’est plus sur la liste."
+    },
+    "turn_gone": {
+      "message": "Ce tour est terminé."
+    },
+    "chore_fixed": {
+      "message": "Le nom et les notes d’une tâche se modifient dans mitlist."
+    },
+    "no_turn": {
+      "message": "Cette tâche n’est à personne en particulier : il n’y a rien à passer ni à déplacer."
+    },
+    "past_day": {
+      "message": "Une tâche ne peut pas aller à un jour passé."
+    },
+    "move_where": {
+      "message": "Indique le jour, la personne ou les deux."
+    },
+    "already_done": {
+      "message": "{chore} : déjà fait aujourd’hui."
+    },
+    "which_household": {
+      "message": "Il y a plusieurs foyers. Choisis-en un."
+    },
+    "unknown_household": {
+      "message": "Cet appareil n’est pas un foyer mitlist connecté."
+    },
+    "not_loaded": {
+      "message": "mitlist n’est pas connecté."
+    },
+    "unknown_person": {
+      "message": "Personne ici ne s’appelle {name}. Il y a : {people}."
+    },
+    "who_are_you": {
+      "message": "Ce serveur ne dit pas à qui est le jeton. Indique la personne."
+    },
+    "unknown_recipe": {
+      "message": "Aucune recette ne s’appelle {name}."
+    },
+    "which_recipe": {
+      "message": "{name} peut être : {recipes}."
+    },
+    "which_meal": {
+      "message": "Choisis une recette, des restes ou un repas à l’extérieur."
+    },
+    "old_server": {
+      "message": "Ce serveur mitlist est trop ancien pour cela. Mets-le à jour."
+    },
+    "away_backwards": {
+      "message": "Le dernier jour est avant le premier."
+    },
+    "not_a_list": {
+      "message": "Choisis une liste mitlist."
+    },
+    "not_a_chore": {
+      "message": "Choisis le capteur d’une tâche."
+    },
+    "missing_or_servings": {
+      "message": "Ce qui manque est toujours ajouté pour les portions de la recette."
+    }
+  },
+  "selector": {
+    "slot": {
+      "options": {
+        "breakfast": "Petit-déjeuner",
+        "lunch": "Déjeuner",
+        "dinner": "Dîner",
+        "snack": "En-cas"
+      }
+    },
+    "meal": {
+      "options": {
+        "leftovers": "Restes",
+        "out": "Repas à l'extérieur"
+      }
+    },
+    "category": {
+      "options": {
+        "groceries": "Courses",
+        "dining": "Restaurants",
+        "transport": "Transports",
+        "utilities": "Charges",
+        "household": "Maison",
+        "entertainment": "Divertissement",
+        "health": "Santé",
+        "other": "Autre"
+      }
+    },
+    "answer": {
+      "options": {
+        "confirm": "Confirmer",
+        "decline": "Refuser"
+      }
+    },
+    "list_type": {
+      "options": {
+        "shopping": "Courses",
+        "todo": "À faire",
+        "custom": "Personnalisée"
+      }
+    }
+  },
+  "services": {
+    "add_items": {
+      "name": "Ajouter à une liste",
+      "description": "Ajoute un ou plusieurs articles à une liste mitlist. Sur une liste de courses, « 2 l lait » devient deux litres de lait, et la quantité s’ajoute à ce qui y est déjà.",
+      "fields": {
+        "items": {
+          "name": "Articles",
+          "description": "Un par ligne."
+        },
+        "quantity": {
+          "name": "Quantité",
+          "description": "Pour chaque article, à la place de ce que dit son texte."
+        },
+        "unit": {
+          "name": "Unité",
+          "description": "Par exemple l, kg ou paquets."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Affichée sous chaque article."
+        }
+      }
+    },
+    "create_list": {
+      "name": "Créer une liste",
+      "description": "Crée une nouvelle liste. Son entité apparaît toute seule.",
+      "fields": {
+        "name": {
+          "name": "Nom",
+          "description": "Le nom de la liste."
+        },
+        "type": {
+          "name": "Type",
+          "description": "Une liste de courses lit les quantités."
+        },
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    },
+    "skip_chore": {
+      "name": "Passer un tour",
+      "description": "Passe le tour en cours d’une tâche. Le suivant revient à quelqu’un d’autre, ou au jour suivant.",
+      "fields": {
+        "reason": {
+          "name": "Raison",
+          "description": "Pour que le foyer sache pourquoi."
+        }
+      }
+    },
+    "move_chore": {
+      "name": "Déplacer une tâche",
+      "description": "Donne au tour en cours un autre jour, une autre personne, ou les deux.",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "Aujourd’hui ou plus tard."
+        },
+        "person": {
+          "name": "Personne",
+          "description": "Un nom tel qu’il figure dans mitlist. Le prénom suffit si une seule personne le porte."
+        }
+      }
+    },
+    "add_chore_supplies": {
+      "name": "Acheter les fournitures d’une tâche",
+      "description": "Ajoute les fournitures d’une tâche à une liste.",
+      "fields": {
+        "list": {
+          "name": "Liste",
+          "description": "Où ajouter les fournitures."
+        }
+      }
+    },
+    "plan_meal": {
+      "name": "Prévoir un repas",
+      "description": "Prévoit une recette, des restes ou un repas à l’extérieur. Le dîner de ce soir, sauf indication contraire.",
+      "fields": {
+        "recipe": {
+          "name": "Recette",
+          "description": "Son titre, ou une partie qu’aucune autre recette n’a."
+        },
+        "meal": {
+          "name": "Ou",
+          "description": "Pour des restes, la recette d’origine peut être indiquée."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Aujourd’hui si vide."
+        },
+        "slot": {
+          "name": "Repas",
+          "description": "Le dîner si vide."
+        },
+        "servings": {
+          "name": "Portions",
+          "description": "Comme la recette si vide."
+        },
+        "cook": {
+          "name": "Qui cuisine",
+          "description": "Un nom tel qu’il figure dans mitlist. Le prénom suffit si une seule personne le porte."
+        },
+        "note": {
+          "name": "Note",
+          "description": "200 caractères au plus."
+        },
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    },
+    "get_recipes": {
+      "name": "Obtenir les recettes",
+      "description": "Renvoie les recettes du foyer : titre, portions, minutes, étiquettes et source.",
+      "fields": {
+        "search": {
+          "name": "Recherche",
+          "description": "Seulement les recettes avec ces mots."
+        },
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    },
+    "add_recipe_to_list": {
+      "name": "Faire les courses d’une recette",
+      "description": "Ajoute les ingrédients d’une recette à une liste.",
+      "fields": {
+        "recipe": {
+          "name": "Recette",
+          "description": "Son titre, ou une partie qu’aucune autre recette n’a."
+        },
+        "servings": {
+          "name": "Portions",
+          "description": "Comme la recette si vide."
+        },
+        "only_missing": {
+          "name": "Seulement ce qui manque",
+          "description": "Laisse de côté ce qui est déjà sur la liste."
+        }
+      }
+    },
+    "shop_for_meals": {
+      "name": "Faire les courses des repas prévus",
+      "description": "Ajoute à une liste les ingrédients des repas des prochains jours. Ce qui est déjà sur la liste reste tel quel.",
+      "fields": {
+        "from": {
+          "name": "À partir du",
+          "description": "Aujourd’hui si vide."
+        },
+        "days": {
+          "name": "Jours",
+          "description": "Combien de jours, le premier compris."
+        }
+      }
+    },
+    "add_expense": {
+      "name": "Ajouter une dépense",
+      "description": "Ajoute une dépense dans la devise du foyer, partagée à parts égales.",
+      "fields": {
+        "description": {
+          "name": "Pour quoi",
+          "description": "Par exemple Électricité."
+        },
+        "amount": {
+          "name": "Montant",
+          "description": "Par exemple 12,50."
+        },
+        "paid_by": {
+          "name": "Payé par",
+          "description": "La personne à qui est la connexion si vide."
+        },
+        "split_between": {
+          "name": "Partagé entre",
+          "description": "Des noms. Tout le monde si vide."
+        },
+        "category": {
+          "name": "Catégorie",
+          "description": "Pour le résumé du mois."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Aujourd’hui si vide."
+        },
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    },
+    "record_payment": {
+      "name": "Enregistrer un paiement",
+      "description": "Enregistre de l’argent passé d’une personne à une autre. L’autre confirme. La personne à qui est la connexion doit être l’une des deux.",
+      "fields": {
+        "amount": {
+          "name": "Montant",
+          "description": "Par exemple 12,50."
+        },
+        "to": {
+          "name": "À",
+          "description": "Un nom tel qu’il figure dans mitlist. Le prénom suffit si une seule personne le porte."
+        },
+        "from": {
+          "name": "De",
+          "description": "La personne à qui est la connexion si vide."
+        },
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    },
+    "answer_payment": {
+      "name": "Répondre à un paiement",
+      "description": "Confirme ou refuse un paiement enregistré avec la personne à qui est la connexion.",
+      "fields": {
+        "payment_id": {
+          "name": "Paiement",
+          "description": "De l’événement « Paiement enregistré » ou du capteur « Paiements à confirmer »."
+        },
+        "answer": {
+          "name": "Réponse",
+          "description": "Si l’argent est arrivé."
+        },
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    },
+    "pin_note": {
+      "name": "Épingler une note",
+      "description": "Épingle une note au tableau, avec un rappel pour le foyer si tu veux.",
+      "fields": {
+        "note": {
+          "name": "Note",
+          "description": "Ce qu’elle dit."
+        },
+        "remind_at": {
+          "name": "Rappel le",
+          "description": "Quand mitlist le rappelle à tous."
+        },
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    },
+    "set_away": {
+      "name": "Je suis absent",
+      "description": "Note l’absence de la personne à qui est la connexion. Ses tâches de ces jours passent aux autres.",
+      "fields": {
+        "from": {
+          "name": "Premier jour",
+          "description": "Aujourd’hui si vide."
+        },
+        "until": {
+          "name": "Dernier jour",
+          "description": "Le dernier jour entier d’absence."
+        },
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    },
+    "end_away": {
+      "name": "Je suis de retour",
+      "description": "Met fin à l’absence de la personne à qui est la connexion.",
+      "fields": {
+        "household": {
+          "name": "Foyer",
+          "description": "Utile seulement s’il y en a plusieurs."
+        }
+      }
+    }
+  }
+}
