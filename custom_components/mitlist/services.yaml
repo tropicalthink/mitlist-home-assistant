@@ -1,124 +1,310 @@
+add_items:
+  target:
+    entity:
+      integration: mitlist
+      domain: todo
+  fields:
+    items:
+      required: true
+      example: "2 l milk"
+      selector:
+        text:
+          multiple: true
+    quantity:
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: any
+          mode: box
+    unit:
+      example: "l"
+      selector:
+        text:
+    note:
+      example: "the blue one"
+      selector:
+        text:
+
 create_list:
-  name: Create list
-  description: Create a Mitlist shopping or task list.
   fields:
-    group_id: {required: true, selector: {text: {}}}
-    name: {required: true, selector: {text: {}}}
-    type: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-add_item:
-  name: Add item
-  description: Add an item to a Mitlist list.
-  fields:
-    list_id: {required: true, selector: {text: {}}}
-    name: {required: true, selector: {text: {}}}
-    quantity: {selector: {number: {min: 0, mode: box}}}
-    group_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-complete_chore:
-  name: Complete chore
-  description: Mark a Mitlist chore complete.
-  fields:
-    chore_id: {required: true, selector: {text: {}}}
-    group_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
+    name:
+      required: true
+      example: "Party"
+      selector:
+        text:
+    type:
+      default: shopping
+      selector:
+        select:
+          translation_key: list_type
+          options:
+            - shopping
+            - todo
+            - custom
+    household:
+      selector:
+        device:
+          integration: mitlist
+
 skip_chore:
-  name: Skip chore
-  description: Skip a Mitlist chore.
+  target:
+    entity:
+      integration: mitlist
+      domain: sensor
   fields:
-    chore_id: {required: true, selector: {text: {}}}
-    group_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-undo_chore:
-  name: Undo chore
-  description: Undo the most recent completion of a Mitlist chore.
+    reason:
+      example: "The lift is broken"
+      selector:
+        text:
+
+move_chore:
+  target:
+    entity:
+      integration: mitlist
+      domain: sensor
   fields:
-    chore_id: {required: true, selector: {text: {}}}
-    group_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-reschedule_chore:
-  name: Reschedule chore
-  description: Move a Mitlist chore to a new due date.
-  fields:
-    chore_id: {required: true, selector: {text: {}}}
-    due_date: {required: true, selector: {text: {}}}
-    group_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
+    date:
+      selector:
+        date:
+    person:
+      example: "Kim"
+      selector:
+        text:
+
 add_chore_supplies:
-  name: Add chore supplies
-  description: Add the configured supplies for a chore to a list.
+  target:
+    entity:
+      integration: mitlist
+      domain: sensor
   fields:
-    chore_id: {required: true, selector: {text: {}}}
-    list_id: {required: true, selector: {text: {}}}
-    group_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-generate_shopping_list:
-  name: Generate shopping list
-  description: Generate shopping items from meal plans in a date range.
+    list:
+      required: true
+      selector:
+        entity:
+          integration: mitlist
+          domain: todo
+
+plan_meal:
   fields:
-    group_id: {required: true, selector: {text: {}}}
-    from: {required: true, selector: {date: {}}}
-    to: {required: true, selector: {date: {}}}
-    list_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
+    recipe:
+      example: "Lasagne"
+      selector:
+        text:
+    meal:
+      selector:
+        select:
+          translation_key: meal
+          options:
+            - leftovers
+            - out
+    date:
+      selector:
+        date:
+    slot:
+      default: dinner
+      selector:
+        select:
+          translation_key: slot
+          options:
+            - breakfast
+            - lunch
+            - dinner
+            - snack
+    servings:
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          mode: box
+    cook:
+      example: "Kim"
+      selector:
+        text:
+    note:
+      example: "Start the oven at six"
+      selector:
+        text:
+    household:
+      selector:
+        device:
+          integration: mitlist
+
+get_recipes:
+  fields:
+    search:
+      example: "pasta"
+      selector:
+        text:
+    household:
+      selector:
+        device:
+          integration: mitlist
+
 add_recipe_to_list:
-  name: Add recipe to list
-  description: Add all ingredients from a recipe to a list.
+  target:
+    entity:
+      integration: mitlist
+      domain: todo
   fields:
-    recipe_id: {required: true, selector: {text: {}}}
-    list_id: {required: true, selector: {text: {}}}
-    group_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-add_missing_ingredients:
-  name: Add missing ingredients
-  description: Add only missing recipe ingredients to a list.
+    recipe:
+      required: true
+      example: "Lasagne"
+      selector:
+        text:
+    servings:
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          mode: box
+    only_missing:
+      default: false
+      selector:
+        boolean:
+
+shop_for_meals:
+  target:
+    entity:
+      integration: mitlist
+      domain: todo
   fields:
-    recipe_id: {required: true, selector: {text: {}}}
-    list_id: {required: true, selector: {text: {}}}
-    group_id: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-create_expense:
-  name: Create expense
-  description: Create and equally split a household expense.
+    from:
+      selector:
+        date:
+    days:
+      default: 7
+      selector:
+        number:
+          min: 1
+          max: 31
+          step: 1
+          mode: box
+
+add_expense:
   fields:
-    group_id: {required: true, selector: {text: {}}}
-    payer_id: {required: true, selector: {text: {}}}
-    amount_cents: {required: true, selector: {number: {min: 1, mode: box}}}
-    description: {required: true, selector: {text: {}}}
-    currency: {required: true, selector: {text: {}}}
-    date: {required: true, selector: {date: {}}}
-    split_user_ids: {required: true, selector: {object: {}}}
-    category: {selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-confirm_settlement:
-  name: Confirm settlement
-  description: Confirm a pending household settlement.
+    description:
+      required: true
+      example: "Electricity"
+      selector:
+        text:
+    amount:
+      required: true
+      selector:
+        number:
+          min: 0.01
+          max: 1000000
+          step: 0.01
+          mode: box
+    paid_by:
+      example: "Kim"
+      selector:
+        text:
+    split_between:
+      example: "Kim"
+      selector:
+        text:
+          multiple: true
+    category:
+      default: other
+      selector:
+        select:
+          translation_key: category
+          options:
+            - groceries
+            - dining
+            - transport
+            - utilities
+            - household
+            - entertainment
+            - health
+            - other
+    date:
+      selector:
+        date:
+    household:
+      selector:
+        device:
+          integration: mitlist
+
+record_payment:
   fields:
-    group_id: {required: true, selector: {text: {}}}
-    settlement_id: {required: true, selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-decline_settlement:
-  name: Decline settlement
-  description: Decline a pending household settlement.
+    amount:
+      required: true
+      selector:
+        number:
+          min: 0.01
+          max: 1000000
+          step: 0.01
+          mode: box
+    to:
+      required: true
+      example: "Kim"
+      selector:
+        text:
+    from:
+      example: "Sam"
+      selector:
+        text:
+    household:
+      selector:
+        device:
+          integration: mitlist
+
+answer_payment:
   fields:
-    group_id: {required: true, selector: {text: {}}}
-    settlement_id: {required: true, selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-mark_notification_read:
-  name: Mark notification read
-  description: Mark one Mitlist notification as read.
+    payment_id:
+      required: true
+      example: "{{ trigger.to_state.attributes.payment_id }}"
+      selector:
+        text:
+    answer:
+      required: true
+      selector:
+        select:
+          translation_key: answer
+          options:
+            - confirm
+            - decline
+    household:
+      selector:
+        device:
+          integration: mitlist
+
+pin_note:
   fields:
-    group_id: {required: true, selector: {text: {}}}
-    notification_id: {required: true, selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-mark_all_notifications_read:
-  name: Mark all notifications read
-  description: Mark all notifications for the connected account as read.
+    note:
+      required: true
+      selector:
+        text:
+          multiline: true
+    remind_at:
+      selector:
+        datetime:
+    household:
+      selector:
+        device:
+          integration: mitlist
+
+set_away:
   fields:
-    group_id: {required: true, selector: {text: {}}}
-    entry_id: {selector: {text: {}}}
-refresh:
-  name: Refresh
-  description: Refresh Mitlist data immediately.
+    from:
+      selector:
+        date:
+    until:
+      required: true
+      selector:
+        date:
+    household:
+      selector:
+        device:
+          integration: mitlist
+
+end_away:
   fields:
-    entry_id: {selector: {text: {}}}
+    household:
+      selector:
+        device:
+          integration: mitlist
