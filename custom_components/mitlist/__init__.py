@@ -1,425 +1,158 @@
-"""Mitlist Home Assistant integration."""
+"""mitlist: the lists, chores, meals and money of a household."""
 
 from __future__ import annotations
 
-import logging
-from typing import Any
+import asyncio
 
-import voluptuous as vol
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import (
-    ConfigEntryAuthFailed,
-    ConfigEntryNotReady,
-    HomeAssistantError,
+from homeassistant.const import CONF_TOKEN, CONF_URL, CONF_VERIFY_SSL, Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
 )
-from homeassistant.helpers import aiohttp_client
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
-from .api import MitlistApiClient, MitlistApiError
-from .const import (
-    CONF_BASE_URL,
-    CONF_TOKEN,
-    DOMAIN,
-    PLATFORMS,
-    SERVICE_ADD_CHORE_SUPPLIES,
-    SERVICE_ADD_ITEM,
-    SERVICE_ADD_MISSING_INGREDIENTS,
-    SERVICE_ADD_RECIPE_TO_LIST,
-    SERVICE_COMPLETE_CHORE,
-    SERVICE_CONFIRM_SETTLEMENT,
-    SERVICE_CREATE_EXPENSE,
-    SERVICE_CREATE_LIST,
-    SERVICE_DECLINE_SETTLEMENT,
-    SERVICE_GENERATE_SHOPPING_LIST,
-    SERVICE_MARK_ALL_NOTIFICATIONS_READ,
-    SERVICE_MARK_NOTIFICATION_READ,
-    SERVICE_REFRESH,
-    SERVICE_RESCHEDULE_CHORE,
-    SERVICE_SKIP_CHORE,
-    SERVICE_UNDO_CHORE,
-)
-from .coordinator import (
-    MitlistConfigEntry,
-    MitlistDataUpdateCoordinator,
-    MitlistRuntimeData,
-)
+from .api import MitlistAuthError, MitlistClient, MitlistError
+from .const import CONF_HOUSEHOLDS, DOMAIN, LOGGER
+from .coordinator import HouseholdCoordinator, MitlistConfigEntry, MitlistRuntime
+from .models import Household
+from .services import async_setup_services
 
-_LOGGER = logging.getLogger(__name__)
-_PLATFORM_MAP = {name: Platform(name) for name in PLATFORMS}
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.CALENDAR,
+    Platform.EVENT,
+    Platform.NOTIFY,
+    Platform.SENSOR,
+    Platform.TODO,
+]
 
 
-async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
-    """Set up Mitlist services (configuration is entry-based)."""
-    _register_services(hass)
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the actions."""
+    async_setup_services(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MitlistConfigEntry) -> bool:
-    client = MitlistApiClient(
-        aiohttp_client.async_get_clientsession(hass),
-        entry.options.get(CONF_BASE_URL, entry.data[CONF_BASE_URL]),
-        entry.options.get(CONF_TOKEN, entry.data[CONF_TOKEN]),
-        verify_ssl=entry.options.get("verify_ssl", entry.data.get("verify_ssl", True)),
+    """Connect to a mitlist server."""
+    client = MitlistClient(
+        async_get_clientsession(hass, entry.data[CONF_VERIFY_SSL]),
+        entry.data[CONF_URL],
+        entry.data[CONF_TOKEN],
     )
-    coordinator = MitlistDataUpdateCoordinator(hass, client, entry)
     try:
-        await coordinator.async_config_entry_first_refresh()
-    except ConfigEntryAuthFailed:
-        await coordinator.async_shutdown()
-        raise
-    except MitlistApiError as err:
-        await coordinator.async_shutdown()
-        raise ConfigEntryNotReady(str(err)) from err
-    entry.runtime_data = MitlistRuntimeData(client=client, coordinator=coordinator)
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
-    await hass.config_entries.async_forward_entry_setups(
-        entry, list(_PLATFORM_MAP.values())
-    )
+        features, answer = await asyncio.gather(
+            client.async_get_features(), client.async_get_households()
+        )
+    except MitlistAuthError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="invalid_auth"
+        ) from err
+    except MitlistError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"error": str(err)},
+        ) from err
+
+    reachable = [await Household.async_read(raw) for raw in answer]
+    households = _still_there(hass, entry, reachable)
+    coordinators = {
+        household.id: HouseholdCoordinator(hass, entry, client, household, features)
+        for household in households
+    }
+    for coordinator in coordinators.values():
+        entry.async_on_unload(coordinator.async_shutdown)
+    await asyncio.gather(*(coordinator.async_start() for coordinator in coordinators.values()))
+    entry.runtime_data = MitlistRuntime(client, features, coordinators)
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    for coordinator in coordinators.values():
+        _follow_name(hass, coordinator)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MitlistConfigEntry) -> bool:
-    unloaded = await hass.config_entries.async_unload_platforms(
-        entry, list(_PLATFORM_MAP.values())
-    )
-    if unloaded:
-        await entry.runtime_data.coordinator.async_shutdown()
-    return unloaded
+    """Disconnect."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
-async def _async_options_updated(
-    hass: HomeAssistant, entry: MitlistConfigEntry
-) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+async def async_remove_entry(hass: HomeAssistant, entry: MitlistConfigEntry) -> None:
+    """Take the entry's repair along."""
+    ir.async_delete_issue(hass, DOMAIN, _issue_id(entry))
 
 
-def _register_services(hass: HomeAssistant) -> None:
-    if hass.services.has_service(DOMAIN, SERVICE_CREATE_LIST):
-        return
-    service_defs: dict[str, vol.Schema] = {
-        SERVICE_CREATE_LIST: vol.Schema(
-            {
-                vol.Required("group_id"): cv.string,
-                vol.Required("name"): cv.string,
-                vol.Optional("type", default="shopping"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_ADD_ITEM: vol.Schema(
-            {
-                vol.Required("list_id"): cv.string,
-                vol.Required("name"): cv.string,
-                vol.Optional("quantity"): vol.Coerce(float),
-                vol.Optional("group_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_COMPLETE_CHORE: _chore_schema(),
-        SERVICE_SKIP_CHORE: _chore_schema(),
-        SERVICE_UNDO_CHORE: _chore_schema(),
-        SERVICE_RESCHEDULE_CHORE: vol.Schema(
-            {
-                vol.Required("chore_id"): cv.string,
-                vol.Required("due_date"): cv.string,
-                vol.Optional("group_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_ADD_CHORE_SUPPLIES: vol.Schema(
-            {
-                vol.Required("chore_id"): cv.string,
-                vol.Required("list_id"): cv.string,
-                vol.Optional("group_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_GENERATE_SHOPPING_LIST: vol.Schema(
-            {
-                vol.Required("group_id"): cv.string,
-                vol.Required("from"): cv.string,
-                vol.Required("to"): cv.string,
-                vol.Optional("list_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_ADD_RECIPE_TO_LIST: vol.Schema(
-            {
-                vol.Required("recipe_id"): cv.string,
-                vol.Required("list_id"): cv.string,
-                vol.Optional("group_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_ADD_MISSING_INGREDIENTS: vol.Schema(
-            {
-                vol.Required("recipe_id"): cv.string,
-                vol.Required("list_id"): cv.string,
-                vol.Optional("group_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_CREATE_EXPENSE: vol.Schema(
-            {
-                vol.Required("group_id"): cv.string,
-                vol.Required("payer_id"): cv.string,
-                vol.Required("amount_cents"): vol.Coerce(int),
-                vol.Required("description"): cv.string,
-                vol.Required("currency"): cv.string,
-                vol.Required("date"): cv.string,
-                vol.Required("split_user_ids"): vol.All(cv.ensure_list, [cv.string]),
-                vol.Optional("category", default="other"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_CONFIRM_SETTLEMENT: vol.Schema(
-            {
-                vol.Required("group_id"): cv.string,
-                vol.Required("settlement_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_DECLINE_SETTLEMENT: vol.Schema(
-            {
-                vol.Required("group_id"): cv.string,
-                vol.Required("settlement_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_MARK_NOTIFICATION_READ: vol.Schema(
-            {
-                vol.Required("group_id"): cv.string,
-                vol.Required("notification_id"): cv.string,
-                vol.Optional("entry_id"): cv.string,
-            }
-        ),
-        SERVICE_MARK_ALL_NOTIFICATIONS_READ: vol.Schema(
-            {vol.Required("group_id"): cv.string, vol.Optional("entry_id"): cv.string}
-        ),
-        SERVICE_REFRESH: vol.Schema({vol.Optional("entry_id"): cv.string}),
-    }
-    for service, schema in service_defs.items():
-        hass.services.async_register(
-            DOMAIN, service, _make_service_handler(hass, service), schema
-        )
-
-
-def _chore_schema() -> vol.Schema:
-    return vol.Schema(
-        {
-            vol.Required("chore_id"): cv.string,
-            vol.Optional("group_id"): cv.string,
-            vol.Optional("entry_id"): cv.string,
-        }
-    )
-
-
-def _make_service_handler(hass: HomeAssistant, service: str):
-    async def handle(call: ServiceCall) -> None:
-        payload = {
-            key: value for key, value in call.data.items() if not key.startswith("_")
-        }
-        runtimes = [
-            (entry.entry_id, entry.runtime_data)
-            for entry in hass.config_entries.async_entries(DOMAIN)
-            if entry.state is ConfigEntryState.LOADED
-        ]
-        entry_id = payload.get("entry_id")
-        if entry_id:
-            runtimes = [runtime for runtime in runtimes if runtime[0] == entry_id]
-        else:
-            runtimes = [
-                (key, value)
-                for key, value in runtimes
-                if _runtime_matches(value.coordinator, payload)
-            ]
-        if not runtimes:
-            raise HomeAssistantError(
-                "No Mitlist household matches this service request"
-            )
-        for _, runtime in runtimes:
-            coordinator = runtime.coordinator
-            try:
-                if service == SERVICE_REFRESH:
-                    await coordinator.async_request_refresh()
-                elif service == SERVICE_CREATE_LIST:
-                    await runtime.client.create_list(
-                        payload["group_id"],
-                        payload["name"],
-                        payload.get("type", "shopping"),
-                    )
-                elif service == SERVICE_ADD_ITEM:
-                    group_id = payload.get("group_id") or _find_group_id(
-                        coordinator, payload["list_id"]
-                    )
-                    fields = {
-                        key: value
-                        for key, value in payload.items()
-                        if key not in {"list_id", "name", "group_id", "entry_id"}
-                    }
-                    await runtime.client.add_item(
-                        payload["list_id"], payload["name"], group_id=group_id, **fields
-                    )
-                elif service.startswith(("complete_", "skip_", "undo_")):
-                    await runtime.client.chore_action(
-                        payload["chore_id"],
-                        service.removesuffix("_chore"),
-                        group_id=payload.get("group_id")
-                        or _find_group_id(coordinator, payload["chore_id"]),
-                    )
-                else:
-                    group_id = payload.get("group_id") or _find_group_id(
-                        coordinator,
-                        str(
-                            payload.get("list_id")
-                            or payload.get("chore_id")
-                            or payload.get("recipe_id")
-                            or payload.get("meal_plan_id")
-                            or ""
-                        ),
-                    )
-                    await runtime.client.action(
-                        _service_path(service, payload),
-                        _action_payload(service, payload, coordinator),
-                        method=_service_method(service),
-                        group_id=group_id,
-                    )
-            except MitlistApiError as err:
-                raise HomeAssistantError(
-                    f"Mitlist service {service} failed: {err}"
-                ) from err
-        for _, runtime in runtimes:
-            await runtime.coordinator.async_request_refresh()
-
-    return handle
-
-
-def _runtime_matches(
-    coordinator: MitlistDataUpdateCoordinator, payload: dict[str, Any]
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: MitlistConfigEntry, device: dr.DeviceEntry
 ) -> bool:
-    group_id = payload.get("group_id")
-    if group_id:
-        return group_id in coordinator.group_ids
-    for key in ("list_id", "chore_id", "meal_plan_id", "recipe_id"):
-        if payload.get(key) and _find_group_id(coordinator, str(payload[key])):
-            return True
-    return not any(
-        payload.get(key)
-        for key in ("group_id", "list_id", "chore_id", "meal_plan_id", "recipe_id")
-    )
+    """Let a person delete a device that is no longer one of the entry's households."""
+    return not any((DOMAIN, household) in device.identifiers for household in _chosen(entry))
 
 
-def _find_group_id(
-    coordinator: MitlistDataUpdateCoordinator, entity_id: str
-) -> str | None:
-    for group_id in coordinator.group_ids:
-        data = coordinator.data.get(group_id, {}) if coordinator.data else {}
-        for domain in ("lists", "chores", "meal_plans", "recipes"):
-            if any(
-                str(item.get("id") or item.get("chore", {}).get("id")) == str(entity_id)
-                for item in data.get(domain, [])
-            ):
-                return group_id
-    return None
+def _chosen(entry: MitlistConfigEntry) -> list[str]:
+    chosen: list[str] = entry.options[CONF_HOUSEHOLDS]
+    return chosen
 
 
-def _service_path(service: str, payload: dict[str, Any]) -> str:
-    chore_id = payload.get("chore_id")
-    recipe_id = payload.get("recipe_id")
-    settlement_id = payload.get("settlement_id")
-    notification_id = payload.get("notification_id")
-    mapping = {
-        SERVICE_RESCHEDULE_CHORE: f"chores/{chore_id}/pending",
-        SERVICE_ADD_CHORE_SUPPLIES: f"chores/{chore_id}/add-supplies-to-list",
-        SERVICE_GENERATE_SHOPPING_LIST: "meal-plans/generate-shopping-list",
-        SERVICE_ADD_RECIPE_TO_LIST: f"recipes/{recipe_id}/add-to-list",
-        SERVICE_ADD_MISSING_INGREDIENTS: f"recipes/{recipe_id}/add-missing-to-list",
-        SERVICE_CREATE_EXPENSE: "expenses",
-        SERVICE_CONFIRM_SETTLEMENT: f"finance/settlements/{settlement_id}/confirm",
-        SERVICE_DECLINE_SETTLEMENT: f"finance/settlements/{settlement_id}/decline",
-        SERVICE_MARK_NOTIFICATION_READ: f"notifications/{notification_id}/read",
-        SERVICE_MARK_ALL_NOTIFICATIONS_READ: "notifications/read-all",
-    }
-    return mapping.get(service, service)
+def _issue_id(entry: MitlistConfigEntry) -> str:
+    return f"no_household_{entry.entry_id}"
 
 
-def _service_method(service: str) -> str:
-    return (
-        "PATCH"
-        if service
-        in {
-            SERVICE_RESCHEDULE_CHORE,
-            SERVICE_MARK_NOTIFICATION_READ,
-            SERVICE_MARK_ALL_NOTIFICATIONS_READ,
-        }
-        else "POST"
-    )
+@callback
+def _still_there(
+    hass: HomeAssistant, entry: MitlistConfigEntry, reachable: list[Household]
+) -> list[Household]:
+    """Return the chosen households the token still covers; forget the others.
+
+    When none is left the entry is kept as it is, so that being let in again is
+    enough, and a repair says what happened.
+    """
+    chosen = _chosen(entry)
+    here = [household for household in reachable if household.id in chosen]
+    if not here:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            _issue_id(entry),
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="no_household",
+            translation_placeholders={"title": entry.title},
+        )
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="household_gone")
+    ir.async_delete_issue(hass, DOMAIN, _issue_id(entry))
+
+    ids = [household.id for household in here]
+    if set(ids) != set(chosen):
+        LOGGER.warning("The token no longer covers %d of the households", len(chosen) - len(ids))
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_HOUSEHOLDS: ids}
+        )
+    devices = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(devices, entry.entry_id):
+        if not any((DOMAIN, household_id) in device.identifiers for household_id in ids):
+            devices.async_remove_device(device.id)
+    return here
 
 
-def _action_payload(
-    service: str, payload: dict[str, Any], coordinator: MitlistDataUpdateCoordinator
-) -> dict[str, Any]:
-    group_id = payload.get("group_id") or _find_group_id(
-        coordinator,
-        str(
-            payload.get("list_id")
-            or payload.get("chore_id")
-            or payload.get("meal_plan_id")
-            or payload.get("recipe_id")
-            or ""
-        ),
-    )
-    if service == SERVICE_RESCHEDULE_CHORE:
-        return {"due_date": _rfc3339(payload["due_date"])}
-    if service == SERVICE_ADD_CHORE_SUPPLIES:
-        return {"list_id": payload["list_id"]}
-    if service in {SERVICE_ADD_RECIPE_TO_LIST, SERVICE_ADD_MISSING_INGREDIENTS}:
-        return {"list_id": payload["list_id"]}
-    if service == SERVICE_GENERATE_SHOPPING_LIST:
-        return {
-            key: payload[key]
-            for key in ("group_id", "from", "to", "list_id")
-            if key in payload
-        }
-    if service == SERVICE_CREATE_EXPENSE:
-        amount = payload["amount_cents"]
-        return {
-            "group_id": group_id,
-            "payer_id": payload["payer_id"],
-            "amount": amount,
-            "base_amount": amount,
-            "fx_rate": 1,
-            "description": payload["description"],
-            "category": payload["category"],
-            "currency": payload["currency"],
-            "date": _rfc3339(payload["date"]),
-            "split_user_ids": payload["split_user_ids"],
-            "split_mode": "equal",
-        }
-    if service in {
-        SERVICE_MARK_NOTIFICATION_READ,
-        SERVICE_MARK_ALL_NOTIFICATIONS_READ,
-        SERVICE_CONFIRM_SETTLEMENT,
-        SERVICE_DECLINE_SETTLEMENT,
-    }:
-        return {}
-    return {
-        key: value
-        for key, value in payload.items()
-        if key
-        not in {
-            "entry_id",
-            "group_id",
-            "chore_id",
-            "recipe_id",
-            "meal_plan_id",
-            "settlement_id",
-            "notification_id",
-        }
-    }
+@callback
+def _follow_name(hass: HomeAssistant, coordinator: HouseholdCoordinator) -> None:
+    """Keep the device's name the household's name."""
 
+    @callback
+    def follow() -> None:
+        devices = dr.async_get(hass)
+        entry_id, name = coordinator.config_entry.entry_id, coordinator.household.name
+        for device in dr.async_entries_for_config_entry(devices, entry_id):
+            ours = (DOMAIN, coordinator.household_id) in device.identifiers
+            if ours and device.name != name:
+                devices.async_update_device(device.id, name=name)
 
-def _rfc3339(value: str) -> str:
-    """Normalize Home Assistant date selectors for Go time.Time fields."""
-    return value if "T" in value else f"{value}T00:00:00Z"
+    follow()
+    coordinator.config_entry.async_on_unload(coordinator.async_add_listener(follow))
