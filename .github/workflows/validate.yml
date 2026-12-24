@@ -34,9 +34,18 @@ jobs:
         with:
           python-version: "3.14"
       - run: uv venv && uv pip install -r requirements_test.txt
-      - run: uv run ruff check custom_components tests
-      - run: uv run ruff format --check custom_components tests
-      - run: uv run pytest -q tests
-        env:
-          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
-          PYTHONPATH: "."
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run mypy
+      - run: uv run pytest -q --cov=custom_components.mitlist --cov-branch
+
+  # The oldest Home Assistant that hacs.json promises: 2026.4.
+  oldest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.14"
+      - run: uv venv && uv pip install pytest-homeassistant-custom-component==0.13.322
+      - run: uv run pytest -q

@@ -85,6 +85,10 @@ the way the app reads it: "2 l milk" is milk, two litres. A thing already on
 the list gets the amount added instead of a second line. "7up" and "4 cheese
 pizza" are names. On any other list the text is left as typed.
 
+Assist knows an entity by its full name, "Home Groceries". So a new list gets
+its own name as an alias, and "the groceries list" works from the start. The
+alias follows a new name; one that a person removed stays away.
+
 Chores:
 
 - Ticking does the turn the entity showed. If a housemate did it a second
@@ -103,7 +107,7 @@ Chores:
 
 Each area has one event entity. Its state is when, `event_type` is what, and
 the attributes say who and which: `person`, `person_id`, and per kind
-`item`, `list`, `chore`, `dish`, `date`, `description`, `amount`,
+`item`, `list`, `chore`, `meal`, `date`, `description`, `amount`,
 `currency`, `to`, `payment_id`, `note`.
 
 | Entity | Types |
@@ -116,9 +120,11 @@ the attributes say who and which: `person`, `person_id`, and per kind
 | Household | `joined`, `returned`, `left`, `removed`, `away` |
 
 They are read from the household's own feed, which knows who and what; the
-stream only says that something happened. What is older than ten minutes when it
+stream only says that something happened. What is older than 35 minutes when it
 is first seen (Home Assistant was off, the server was away) is not fired: a
-light should not flash for yesterday's milk.
+light should not flash for yesterday's milk. The feed is read after every live
+event and with every full read. Somebody setting their time away sends no live
+event, so `away` can come up to half an hour late.
 
 ## Actions
 
@@ -139,7 +145,7 @@ more than one.
 | `plan_meal` | household | a recipe, leftovers or eating out; tonight's dinner by default |
 | `get_recipes` | household | answers with recipes |
 | `add_recipe_to_list` | a list | all of it, or only what is missing |
-| `shop_for_meals` | a list | the coming days' ingredients |
+| `shop_for_meals` | a list | the coming days' ingredients; what is on the list already stays as it is, which is the server's rule |
 | `add_expense` | household | paid by the token's person, between everyone, today, unless said otherwise |
 | `record_payment` | household | |
 | `answer_payment` | household | confirm or decline; the payment comes from the event |
@@ -189,7 +195,7 @@ release.
 
 ## Ready for later
 
-- If the server learns to answer who a token belongs to, only
-  `MitlistClient.async_get_me` and the coordinator's `_find_me` change.
+- If the server learns to answer who a token belongs to, only `find_me` in
+  `models.py` and the coordinator that calls it change.
 - If it learns to sign in with a code, it becomes a menu in the user step, next
   to the token.
