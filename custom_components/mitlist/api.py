@@ -1,329 +1,358 @@
-"""Async HTTP and SSE client for the Mitlist API.
-
-The client intentionally returns JSON dictionaries rather than mirroring every
-Mitlist model.  This keeps the integration compatible with additive backend
-fields and makes old installations fail soft when a new field is introduced.
-"""
+"""The HTTP client for a mitlist server."""
 
 from __future__ import annotations
 
 import asyncio
-import json
-import logging
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime
+import json
 from typing import Any
-from urllib.parse import urlencode
+import uuid
 
 import aiohttp
+from yarl import URL
 
-from .const import API_PREFIX, DEFAULT_TIMEOUT
+from .const import HOSTED_URL
 
-_LOGGER = logging.getLogger(__name__)
+type Json = dict[str, Any]
+
+API_PATH = "/api/v1"
+PAGE = 500
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+# The server says something at least every 25 seconds.
+STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=15, sock_read=65)
+NOBODY = "00000000-0000-0000-0000-000000000000"
+# The feed's kinds that are only sent to who asks for them.
+FEED_KINDS = (
+    "member_left,expense_deleted,settlements,list_item_checked,chore_turns,"
+    "pinwall_post_created,household,member_away"
+)
 
 
-class MitlistApiError(Exception):
-    """An API request failed."""
+class MitlistError(Exception):
+    """Something went wrong talking to the server."""
 
-    def __init__(self, status: int, message: str, *, payload: Any = None) -> None:
+
+class MitlistConnectionError(MitlistError):
+    """No usable answer: the server is away or busy. Try again later."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        """Keep how long the server asked to wait."""
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class MitlistAuthError(MitlistError):
+    """The token does not work any more."""
+
+
+class MitlistScopeError(MitlistError):
+    """The token may not do this."""
+
+
+class MitlistCursorError(MitlistError):
+    """The server cannot replay what was missed since the last event."""
+
+
+class MitlistRequestError(MitlistError):
+    """The server understood and said no."""
+
+    def __init__(self, status: int, message: str) -> None:
+        """Keep the status."""
         super().__init__(message)
         self.status = status
-        self.payload = payload
 
 
-class MitlistAuthError(MitlistApiError):
-    """The configured token is no longer valid."""
+@dataclass(frozen=True, slots=True)
+class Frame:
+    """One frame of the live stream; the first one says the stream is open."""
+
+    cursor: str | None = None
+    event: Json | None = None
 
 
-class MitlistCursorResetError(MitlistApiError):
-    """The SSE replay cursor has fallen outside server retention."""
+def normalize_url(text: str) -> str:
+    """Turn what a person types into the server's address.
+
+    Raises ValueError when it is not an address.
+    """
+    text = text.strip()
+    if "://" not in text:
+        text = f"https://{text}"
+    url = URL(text)
+    if url.scheme not in ("http", "https") or not url.host:
+        raise ValueError(text)
+    if url.host == "mitlist.me" or url.host.endswith(".mitlist.me"):
+        return HOSTED_URL
+    path = url.path.rstrip("/").removesuffix(API_PATH)
+    return str(url.origin().with_path(path)).rstrip("/")
 
 
-class MitlistApiClient:
-    """Small, Home Assistant friendly, asynchronous Mitlist client."""
+class MitlistClient:
+    """Talks to one mitlist server with one token."""
 
-    def __init__(
-        self,
-        session: aiohttp.ClientSession,
-        base_url: str,
-        token: str,
-        *,
-        timeout: int = DEFAULT_TIMEOUT,
-        verify_ssl: bool = True,
-    ) -> None:
-        self.session = session
-        self.base_url = base_url.rstrip("/")
-        if self.base_url.endswith(API_PREFIX):
-            self.api_url = self.base_url
-        else:
-            self.api_url = f"{self.base_url}{API_PREFIX}"
-        self.token = token
-        self.timeout = aiohttp.ClientTimeout(total=timeout)
-        self.verify_ssl = verify_ssl
+    def __init__(self, session: aiohttp.ClientSession, url: str, token: str) -> None:
+        """Remember where to go and who we are."""
+        self.url = url
+        # Our own list changes come back on the stream with this id.
+        self.client_id = str(uuid.uuid4())
+        self._session = session
+        self._base = url + API_PATH
+        self._token = token
+        self._slots = asyncio.Semaphore(4)
 
-    @property
-    def headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/json",
-            "User-Agent": "mitlist-home-assistant/1.0",
+    def _headers(self, household: str | None) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "User-Agent": "mitlist-home-assistant",
+            "X-Mitlist-Client-Id": self.client_id,
         }
+        if household:
+            headers["X-Mitlist-Group-ID"] = household
+        return headers
 
-    async def request(self, method: str, path: str, **kwargs: Any) -> Any:
-        """Make an authenticated API request and decode its JSON response."""
-        url = f"{self.api_url}/{path.lstrip('/')}"
-        group_id = kwargs.pop("group_id", None)
-        headers = {**self.headers, **kwargs.pop("headers", {})}
-        if group_id:
-            headers["X-Mitlist-Group-ID"] = str(group_id)
+    async def request(
+        self,
+        method: str,
+        path: str,
+        household: str | None = None,
+        *,
+        body: Json | None = None,
+        params: Mapping[str, str | int | None] | None = None,
+    ) -> Any:
+        """Send a request and return the decoded answer."""
         try:
-            async with self.session.request(
-                method,
-                url,
-                headers=headers,
-                timeout=kwargs.pop("timeout", self.timeout),
-                ssl=self.verify_ssl,
-                **kwargs,
-            ) as response:
+            async with (
+                self._slots,
+                self._session.request(
+                    method,
+                    self._base + path,
+                    headers=self._headers(household),
+                    json=body,
+                    params={k: v for k, v in (params or {}).items() if v is not None},
+                    timeout=REQUEST_TIMEOUT,
+                ) as response,
+            ):
                 text = await response.text()
-                payload: Any = None
-                if text:
-                    try:
-                        payload = json.loads(text)
-                    except json.JSONDecodeError:
-                        payload = text
-                if response.status in (401, 403):
-                    raise MitlistAuthError(
-                        response.status,
-                        "Mitlist authentication failed",
-                        payload=payload,
-                    )
                 if response.status >= 400:
-                    message = (
-                        payload.get("message", payload.get("error", text))
-                        if isinstance(payload, Mapping)
-                        else text
-                    )
-                    raise MitlistApiError(
-                        response.status,
-                        str(message or response.reason),
-                        payload=payload,
-                    )
-                return payload
+                    raise _error(response, text)
         except TimeoutError as err:
-            raise MitlistApiError(408, "Mitlist request timed out") from err
+            raise MitlistConnectionError("the server did not answer in time") from err
         except aiohttp.ClientError as err:
-            raise MitlistApiError(0, f"Unable to connect to Mitlist: {err}") from err
-
-    async def get(self, path: str, **params: Any) -> Any:
-        return await self.request(
-            "GET", path, params={k: v for k, v in params.items() if v is not None}
-        )
-
-    async def post(
-        self,
-        path: str,
-        payload: Mapping[str, Any] | None = None,
-        *,
-        group_id: str | None = None,
-    ) -> Any:
-        return await self.request(
-            "POST", path, json=dict(payload or {}), group_id=group_id
-        )
-
-    async def patch(
-        self, path: str, payload: Mapping[str, Any], *, group_id: str | None = None
-    ) -> Any:
-        return await self.request("PATCH", path, json=dict(payload), group_id=group_id)
-
-    async def delete(
-        self, path: str, *, group_id: str | None = None, **params: Any
-    ) -> Any:
-        return await self.request(
-            "DELETE",
-            path,
-            params={k: v for k, v in params.items() if v is not None} or None,
-            group_id=group_id,
-        )
-
-    async def get_groups(self) -> list[dict[str, Any]]:
-        return _as_list(await self.get("groups"), "groups")
-
-    async def get_domain(self, domain: str, group_id: str, **params: Any) -> Any:
-        paths = {
-            "groceries": (
-                f"groups/{group_id}/grocery/graph",
-                {**params, "since_version": 0},
-            ),
-            "meal_plans": ("meal-plans", {**params, "group_id": group_id}),
-            "finance": ("finance/summary", {**params, "group_id": group_id}),
-            "notifications": ("notifications", {**params}),
-            "pinwall": ("pinwall/posts", {**params, "group_id": group_id}),
-            "recipes": ("recipes", {**params, "group_id": group_id}),
-        }
-        path, query = paths.get(domain, (domain, {**params, "group_id": group_id}))
-        return await self.get(path, **query)
-
-    async def get_lists(self, group_id: str) -> list[dict[str, Any]]:
-        return _as_list(await self.get("lists", group_id=group_id), "lists")
-
-    async def get_list_items(self, list_id: str, group_id: str) -> list[dict[str, Any]]:
-        return _as_list(
-            await self.request(
-                "GET",
-                f"lists/{list_id}/items",
-                params={"group_id": group_id},
-                group_id=group_id,
-            ),
-            "items",
-        )
-
-    async def get_chores(self, group_id: str) -> list[dict[str, Any]]:
-        return _as_list(
-            await self.get("chores/current", group_id=group_id, due_soon_days=30),
-            "chores",
-        )
-
-    async def get_calendar(
-        self, group_id: str, start: str, end: str
-    ) -> list[dict[str, Any]]:
-        return _as_list(
-            await self.get("calendar", group_id=group_id, **{"from": start, "to": end}),
-            "events",
-        )
-
-    async def get_activity(
-        self, group_id: str, limit: int = 50
-    ) -> list[dict[str, Any]]:
-        return _as_list(
-            await self.get("activity", group_id=group_id, limit=limit), "events"
-        )
-
-    async def create_list(
-        self, group_id: str, name: str, list_type: str = "shopping"
-    ) -> Any:
-        return await self.post(
-            "lists",
-            {"group_id": group_id, "name": name, "type": list_type},
-            group_id=group_id,
-        )
-
-    async def add_item(
-        self, list_id: str, name: str, *, group_id: str | None = None, **fields: Any
-    ) -> Any:
-        return await self.post(
-            f"lists/{list_id}/items",
-            {"name": name, **fields},
-            group_id=group_id,
-        )
-
-    async def update_item(
-        self,
-        list_id: str,
-        item_id: str,
-        payload: Mapping[str, Any],
-        *,
-        group_id: str | None = None,
-    ) -> Any:
-        return await self.patch(
-            f"lists/{list_id}/items/{item_id}", payload, group_id=group_id
-        )
-
-    async def delete_item(
-        self, list_id: str, item_id: str, *, group_id: str | None = None
-    ) -> Any:
-        return await self.delete(f"lists/{list_id}/items/{item_id}", group_id=group_id)
-
-    async def chore_action(
-        self,
-        chore_id: str,
-        action: str,
-        payload: Mapping[str, Any] | None = None,
-        *,
-        group_id: str | None = None,
-    ) -> Any:
-        return await self.request(
-            "PATCH" if action == "pending" else "POST",
-            f"chores/{chore_id}/{action}",
-            json=dict(payload or {}),
-            group_id=group_id,
-        )
-
-    async def action(
-        self,
-        path: str,
-        payload: Mapping[str, Any] | None = None,
-        *,
-        method: str = "POST",
-        group_id: str | None = None,
-    ) -> Any:
-        return await self.request(
-            method, path, json=dict(payload or {}), group_id=group_id
-        )
-
-    async def stream_events(
-        self, group_id: str, last_event_id: str | None = None
-    ) -> AsyncIterator[dict[str, Any]]:
-        """Yield decoded SSE data frames until the server closes the stream."""
-        url = f"{self.api_url}/events?{urlencode({'group_id': group_id})}"
-        headers = {**self.headers, "Accept": "text/event-stream"}
-        if last_event_id:
-            headers["Last-Event-ID"] = last_event_id
+            raise MitlistConnectionError(str(err) or type(err).__name__) from err
+        if not text:
+            return None
         try:
-            async with self.session.get(
-                url,
+            return json.loads(text)
+        except ValueError as err:
+            # A login page of a proxy, or some other web site.
+            raise MitlistConnectionError("the answer is not from a mitlist server") from err
+
+    async def _pages(
+        self, path: str, household: str, params: Mapping[str, str | int | None] | None = None
+    ) -> list[Json]:
+        """Read a list to its end."""
+        found: list[Json] = []
+        while True:
+            page = await self.request(
+                "GET",
+                path,
+                household,
+                params={
+                    "group_id": household,
+                    **(params or {}),
+                    "limit": PAGE,
+                    "offset": len(found),
+                },
+            )
+            found.extend(page or [])
+            if len(page or []) < PAGE:
+                return found
+
+    # The server and the token
+
+    async def async_get_features(self) -> Json:
+        """Return what the server can do; also tells whether it is one."""
+        try:
+            features = await self.request("GET", "/oauth/providers")
+        except MitlistRequestError as err:
+            raise MitlistConnectionError("the answer is not from a mitlist server") from err
+        if not isinstance(features, dict):
+            raise MitlistConnectionError("the answer is not from a mitlist server")
+        return features
+
+    async def async_get_households(self) -> list[Json]:
+        """Return the households the token covers."""
+        answer = await self.request("GET", "/groups", params={"limit": PAGE})
+        return answer or []
+
+    async def async_may_write(self, household: str, path: str) -> bool:
+        """Ask for a change to a thing that does not exist: refused, or not found."""
+        try:
+            await self.request("POST", path.format(id=NOBODY), household, body={})
+        except MitlistScopeError:
+            return False
+        except MitlistRequestError:
+            pass
+        return True
+
+    # Reading a household
+
+    async def async_get_household(self, household: str) -> Json:
+        """Return the household itself."""
+        answer: Json = await self.request("GET", f"/groups/{household}", household)
+        return answer
+
+    async def async_get_members(self, household: str) -> list[Json]:
+        """Return who lives there."""
+        answer = await self.request("GET", f"/groups/{household}/members", household)
+        return answer or []
+
+    async def async_get_lists(self, household: str) -> list[Json]:
+        """Return the lists."""
+        return await self._pages("/lists", household)
+
+    async def async_get_items(self, household: str, list_id: str) -> list[Json]:
+        """Return a list's lines."""
+        return await self._pages(f"/lists/{list_id}/items", household)
+
+    async def async_get_chores(self, household: str) -> list[Json]:
+        """Return the chores with their open and their last turn."""
+        return await self._pages("/chores/current", household)
+
+    async def async_get_away(self, household: str) -> list[Json]:
+        """Return who is away, now or later."""
+        answer = await self.request(
+            "GET", "/chores/away", household, params={"group_id": household}
+        )
+        return answer or []
+
+    async def async_get_agenda(self, household: str, first: date, last: date) -> list[Json]:
+        """Return meals, reminders and bills, both days included."""
+        answer = await self.request(
+            "GET",
+            "/calendar",
+            household,
+            params={
+                "group_id": household,
+                "from": first.isoformat(),
+                "to": last.isoformat(),
+                "include": "entries",
+            },
+        )
+        return (answer or {}).get("events") or []
+
+    async def async_get_balances(self, household: str) -> list[Json]:
+        """Return what everybody is owed or owes."""
+        answer = await self.request(
+            "GET", "/finance/summary", household, params={"group_id": household}
+        )
+        return (answer or {}).get("balances") or []
+
+    async def async_get_payments(self, household: str) -> list[Json]:
+        """Return the newest payments between people."""
+        answer = await self.request(
+            "GET",
+            "/finance/settlements",
+            household,
+            params={"group_id": household, "limit": PAGE},
+        )
+        return answer or []
+
+    async def async_get_expenses(self, household: str, since: datetime) -> list[Json]:
+        """Return the expenses since a moment, newest first."""
+        found: list[Json] = []
+        while True:
+            page = await self.request(
+                "GET",
+                "/expenses",
+                household,
+                params={"group_id": household, "limit": 100, "offset": len(found)},
+            )
+            found.extend(page or [])
+            if len(page or []) < 100 or datetime.fromisoformat(page[-1]["date"]) < since:
+                return found
+
+    async def async_get_news(self, household: str, before: str | None = None) -> Json:
+        """Return a page of the household's feed, newest first."""
+        answer = await self.request(
+            "GET",
+            "/activity",
+            household,
+            params={
+                "group_id": household,
+                "limit": 50,
+                "before": before,
+                "include": FEED_KINDS,
+            },
+        )
+        return answer or {}
+
+    async def async_get_recipes(self, household: str, search: str | None = None) -> list[Json]:
+        """Return the recipes the token's person can read."""
+        return await self._pages("/recipes", household, {"q": search})
+
+    # Being told
+
+    async def async_stream(self, household: str, cursor: str | None) -> AsyncIterator[Frame]:
+        """Yield what happens in a household for as long as the server keeps the line."""
+        headers = {**self._headers(household), "Accept": "text/event-stream"}
+        if cursor:
+            headers["Last-Event-ID"] = cursor
+        try:
+            async with self._session.get(
+                f"{self._base}/events",
+                params={"group_id": household},
                 headers=headers,
-                timeout=None,
-                ssl=self.verify_ssl,
+                timeout=STREAM_TIMEOUT,
             ) as response:
-                if response.status in (401, 403):
-                    raise MitlistAuthError(
-                        response.status, "Mitlist authentication failed"
-                    )
-                if (
-                    response.status == 409
-                    and response.headers.get("X-SSE-Cursor-Reset") == "true"
-                ):
-                    raise MitlistCursorResetError(
-                        response.status, "Mitlist event cursor expired"
-                    )
+                if response.status == 409:
+                    raise MitlistCursorError
                 if response.status >= 400:
-                    raise MitlistApiError(
-                        response.status, f"SSE connection failed ({response.status})"
-                    )
-                data_lines: list[str] = []
-                event_id: str | None = None
-                async for raw_line in response.content:
-                    line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
-                    if line.startswith("data:"):
-                        data_lines.append(line[5:].lstrip())
-                    elif line.startswith("id:"):
-                        event_id = line[3:].strip()
-                    elif not line and data_lines:
-                        raw_data = "\n".join(data_lines)
-                        data_lines.clear()
-                        try:
-                            decoded = json.loads(raw_data)
-                        except json.JSONDecodeError:
-                            _LOGGER.debug("Ignoring malformed Mitlist SSE frame")
-                            continue
-                        if isinstance(decoded, dict):
-                            if event_id and "_sse_id" not in decoded:
-                                decoded["_sse_id"] = event_id
-                            yield decoded
-                        event_id = None
-        except asyncio.CancelledError:
-            raise
+                    raise _error(response, await response.text())
+                yield Frame()
+                cursor, data = None, ""
+                async for raw in response.content:
+                    line = raw.decode(errors="replace").rstrip("\r\n")
+                    if line.startswith("id:"):
+                        cursor = line[3:].strip()
+                    elif line.startswith("data:"):
+                        data += line[5:].strip()
+                    elif not line and (cursor or data):
+                        yield Frame(cursor, _event(data))
+                        cursor, data = None, ""
+        except TimeoutError as err:
+            raise MitlistConnectionError("the live stream went silent") from err
         except aiohttp.ClientError as err:
-            raise MitlistApiError(
-                0, f"Mitlist event stream disconnected: {err}"
-            ) from err
+            raise MitlistConnectionError(str(err) or type(err).__name__) from err
 
 
-def _as_list(payload: Any, key: str) -> list[dict[str, Any]]:
-    if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, dict)]
-    if isinstance(payload, Mapping):
-        value = payload.get(key, payload.get("data", []))
-        if isinstance(value, list):
-            return [item for item in value if isinstance(item, dict)]
-    return []
+def _event(data: str) -> Json | None:
+    try:
+        event = json.loads(data) if data else None
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def _error(response: aiohttp.ClientResponse, text: str) -> MitlistError:
+    """Say what a refusal means for us."""
+    try:
+        body = json.loads(text)
+    except ValueError:
+        body = None
+    ours = isinstance(body, dict) and "error" in body
+    message = str(body.get("message") or body["error"]) if ours else (response.reason or "")
+    status = response.status
+    if status == 401:
+        return MitlistAuthError(message)
+    if status == 403 and "lacks" in message and "scope" in message:
+        return MitlistScopeError(message)
+    if status in (408, 429, 502, 503, 504):
+        try:
+            wait = float(response.headers.get("Retry-After", ""))
+        except ValueError:
+            wait = None
+        return MitlistConnectionError(message, wait)
+    return MitlistRequestError(status, message)
