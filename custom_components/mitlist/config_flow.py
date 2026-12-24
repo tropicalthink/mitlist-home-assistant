@@ -1,217 +1,275 @@
-"""Config and options flows for Mitlist."""
+"""The dialogs: connect, sign in again, move, choose households."""
 
 from __future__ import annotations
 
-import hashlib
+from collections.abc import Iterable, Mapping
 from typing import Any
 
-import voluptuous as vol
-from homeassistant import config_entries
-from homeassistant.const import CONF_SCAN_INTERVAL
-from homeassistant.core import callback
-from homeassistant.helpers import selector
+from homeassistant.config_entries import (
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.const import CONF_TOKEN, CONF_URL, CONF_VERIFY_SSL
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+import voluptuous as vol
 
-from .api import MitlistApiClient, MitlistApiError, MitlistAuthError
-from .const import (
-    ALL_DOMAINS,
-    CONF_BASE_URL,
-    CONF_DOMAINS,
-    CONF_ENABLE_FINANCE,
-    CONF_GROUPS,
-    CONF_SSE,
-    CONF_TOKEN,
-    CONF_VERIFY_SSL,
-    DEFAULT_BASE_URL,
-    DEFAULT_DOMAINS,
-    DEFAULT_SCAN_INTERVAL,
-    DOMAIN,
+from .api import (
+    MitlistAuthError,
+    MitlistClient,
+    MitlistConnectionError,
+    MitlistError,
+    MitlistScopeError,
+    normalize_url,
+)
+from .const import CONF_HOUSEHOLDS, DOMAIN, HOSTED_URL, LOGGER
+from .coordinator import MitlistConfigEntry
+
+TOKEN = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off"))
+SERVER_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_URL): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
+        vol.Required(CONF_TOKEN): TOKEN,
+        vol.Required(CONF_VERIFY_SSL, default=True): BooleanSelector(),
+    }
 )
 
 
-class MitlistConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Set up one Mitlist account (which can contain multiple households)."""
+class ConnectionFailedError(Exception):
+    """The answer to a form is not usable; the argument is the error to show."""
+
+    def __init__(self, field: str, error: str) -> None:
+        """Keep the field and the error."""
+        super().__init__(error)
+        self.errors = {field: error}
+
+
+async def async_connect(hass: HomeAssistant, answers: Mapping[str, Any]) -> dict[str, str]:
+    """Try an address and a token; return the names of the households they reach."""
+    client = MitlistClient(
+        async_get_clientsession(hass, answers[CONF_VERIFY_SSL]),
+        answers[CONF_URL],
+        answers[CONF_TOKEN].strip(),
+    )
+    try:
+        await client.async_get_features()
+        households = await client.async_get_households()
+    except MitlistAuthError as err:
+        raise ConnectionFailedError(CONF_TOKEN, "invalid_auth") from err
+    except MitlistScopeError as err:
+        raise ConnectionFailedError(CONF_TOKEN, "no_households") from err
+    except MitlistConnectionError as err:
+        LOGGER.debug("Could not connect: %s", err)
+        raise ConnectionFailedError("base", "cannot_connect") from err
+    except MitlistError as err:
+        LOGGER.warning("The server refused to say which households there are: %s", err)
+        raise ConnectionFailedError("base", "unknown") from err
+    if not households:
+        raise ConnectionFailedError(CONF_TOKEN, "no_households")
+    return {household["id"]: household["name"] for household in households}
+
+
+def _clean(answers: dict[str, Any]) -> dict[str, Any]:
+    try:
+        url = normalize_url(answers[CONF_URL])
+    except ValueError as err:
+        raise ConnectionFailedError(CONF_URL, "invalid_url") from err
+    return {**answers, CONF_URL: url, CONF_TOKEN: answers[CONF_TOKEN].strip()}
+
+
+def _households_schema(households: Mapping[str, str], chosen: Iterable[str]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_HOUSEHOLDS, default=list(chosen)): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(value=household_id, label=name)
+                        for household_id, name in households.items()
+                    ],
+                    multiple=True,
+                    mode=SelectSelectorMode.LIST,
+                )
+            )
+        }
+    )
+
+
+class MitlistConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Connect a mitlist server."""
 
     VERSION = 1
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None):
+    def __init__(self) -> None:
+        """Start empty."""
+        self._server: dict[str, Any] = {}
+        self._households: dict[str, str] = {}
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Ask for the address and the token."""
         errors: dict[str, str] = {}
-        if user_input:
+        if user_input is not None:
             try:
-                groups = await self._validate(user_input)
-            except MitlistAuthError:
-                errors[CONF_TOKEN] = "invalid_auth"
-            except MitlistApiError:
-                errors["base"] = "cannot_connect"
+                self._server = _clean(user_input)
+                found = await async_connect(self.hass, self._server)
+            except ConnectionFailedError as err:
+                errors = err.errors
             else:
-                if not groups:
-                    errors["base"] = "no_households"
-                    return self.async_show_form(
-                        step_id="user",
-                        data_schema=_schema(user_input),
-                        errors=errors,
-                    )
-                group_ids = sorted(
-                    str(group["id"]) for group in groups if group.get("id")
-                )
-                identity = "\0".join(
-                    [user_input[CONF_BASE_URL].rstrip("/").lower(), *group_ids]
-                )
-                unique_id = hashlib.sha256(identity.encode()).hexdigest()[:32]
-                await self.async_set_unique_id(f"mitlist_{unique_id}")
-                self._abort_if_unique_id_configured()
-                user_input = {
-                    **user_input,
-                    CONF_GROUPS: group_ids,
-                    CONF_DOMAINS: list(DEFAULT_DOMAINS),
-                    CONF_SSE: True,
-                    CONF_SCAN_INTERVAL: int(DEFAULT_SCAN_INTERVAL.total_seconds()),
-                    CONF_ENABLE_FINANCE: False,
-                }
-                title = (
-                    str(groups[0].get("name") or "Mitlist")
-                    if len(groups) == 1
-                    else "Mitlist"
-                )
-                return self.async_create_entry(title=title, data=user_input)
+                taken = _taken(self.hass)
+                self._households = {i: name for i, name in found.items() if i not in taken}
+                if not self._households:
+                    return self.async_abort(reason="already_configured")
+                if len(found) == 1:
+                    return self._finish(list(found))
+                return await self.async_step_households()
         return self.async_show_form(
-            step_id="user", data_schema=_schema(user_input), errors=errors
-        )
-
-    async def _validate(self, values: dict[str, Any]) -> list[dict[str, Any]]:
-        client = MitlistApiClient(
-            async_get_clientsession(self.hass),
-            values[CONF_BASE_URL],
-            values[CONF_TOKEN],
-            verify_ssl=values.get(CONF_VERIFY_SSL, True),
-        )
-        return await client.get_groups()
-
-    async def async_step_reauth(self, user_input: dict[str, Any] | None = None):
-        entry = self._get_reauth_entry()
-        if user_input:
-            try:
-                await self._validate({**entry.data, **user_input})
-            except MitlistAuthError:
-                return self.async_show_form(
-                    step_id="reauth",
-                    data_schema=vol.Schema({vol.Required(CONF_TOKEN): str}),
-                    errors={CONF_TOKEN: "invalid_auth"},
-                )
-            except MitlistApiError:
-                return self.async_show_form(
-                    step_id="reauth",
-                    data_schema=vol.Schema({vol.Required(CONF_TOKEN): str}),
-                    errors={"base": "cannot_connect"},
-                )
-            self.hass.config_entries.async_update_entry(
-                entry, data={**entry.data, **user_input}
-            )
-            await self.hass.config_entries.async_reload(entry.entry_id)
-            return self.async_abort(reason="reauth_successful")
-        return self.async_show_form(
-            step_id="reauth", data_schema=vol.Schema({vol.Required(CONF_TOKEN): str})
-        )
-
-    @staticmethod
-    @callback
-    def async_get_options_flow(config_entry):
-        return MitlistOptionsFlow()
-
-
-class MitlistOptionsFlow(config_entries.OptionsFlow):
-    """Tune households, domains, polling, and SSE without re-entering token."""
-
-    async def async_step_init(self, user_input: dict[str, Any] | None = None):
-        errors: dict[str, str] = {}
-        if user_input is not None and user_input.get(CONF_GROUPS):
-            return self.async_create_entry(title="", data=user_input)
-        if user_input is not None:
-            errors[CONF_GROUPS] = "select_household"
-        selected_groups = self.config_entry.options.get(
-            CONF_GROUPS, self.config_entry.data.get(CONF_GROUPS, [])
-        )
-        if user_input is not None:
-            selected_groups = user_input.get(CONF_GROUPS, selected_groups)
-        try:
-            client = MitlistApiClient(
-                async_get_clientsession(self.hass),
-                self.config_entry.data[CONF_BASE_URL],
-                self.config_entry.data[CONF_TOKEN],
-                verify_ssl=self.config_entry.options.get(
-                    CONF_VERIFY_SSL,
-                    self.config_entry.data.get(CONF_VERIFY_SSL, True),
-                ),
-            )
-            available = await client.get_groups()
-            group_options = [
-                {
-                    "value": str(group["id"]),
-                    "label": str(group.get("name") or group["id"]),
-                }
-                for group in available
-                if group.get("id")
-            ]
-        except MitlistApiError:
-            group_options = [
-                {"value": group_id, "label": group_id} for group_id in selected_groups
-            ]
-        return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_GROUPS, default=selected_groups
-                    ): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=group_options, multiple=True
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_DOMAINS,
-                        default=list(
-                            self.config_entry.options.get(CONF_DOMAINS, DEFAULT_DOMAINS)
-                        ),
-                    ): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=list(ALL_DOMAINS), multiple=True
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_ENABLE_FINANCE,
-                        default=bool(
-                            self.config_entry.options.get(CONF_ENABLE_FINANCE, False)
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_SSE,
-                        default=bool(self.config_entry.options.get(CONF_SSE, True)),
-                    ): bool,
-                    vol.Optional(
-                        CONF_VERIFY_SSL,
-                        default=self.config_entry.options.get(
-                            CONF_VERIFY_SSL,
-                            self.config_entry.data.get(CONF_VERIFY_SSL, True),
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_SCAN_INTERVAL,
-                        default=self.config_entry.options.get(CONF_SCAN_INTERVAL, 300),
-                    ): vol.All(vol.Coerce(int), vol.Range(min=30, max=86400)),
-                }
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(
+                SERVER_SCHEMA, _without_token(user_input) or {CONF_URL: HOSTED_URL}
             ),
             errors=errors,
         )
 
+    async def async_step_households(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask which of the token's households to show."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_HOUSEHOLDS]:
+                return self._finish(user_input[CONF_HOUSEHOLDS])
+            errors[CONF_HOUSEHOLDS] = "choose_one"
+        return self.async_show_form(
+            step_id="households",
+            data_schema=_households_schema(self._households, self._households),
+            errors=errors,
+        )
 
-def _schema(values: dict[str, Any] | None) -> vol.Schema:
-    values = values or {}
-    return vol.Schema(
-        {
-            vol.Required(
-                CONF_BASE_URL, default=values.get(CONF_BASE_URL, DEFAULT_BASE_URL)
-            ): str,
-            vol.Required(CONF_TOKEN): str,
-            vol.Optional(CONF_VERIFY_SSL, default=True): bool,
-        }
-    )
+    def _finish(self, chosen: list[str]) -> ConfigFlowResult:
+        return self.async_create_entry(
+            title=", ".join(self._households[i] for i in chosen),
+            data=self._server,
+            options={CONF_HOUSEHOLDS: chosen},
+        )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        """The token does not work any more."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new token."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            server = _clean({**entry.data, **user_input})
+            errors = await self._async_check(entry, server)
+            if not errors:
+                return self.async_update_reload_and_abort(entry, data=server)
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_TOKEN): TOKEN}),
+            errors=errors,
+            description_placeholders={"title": entry.title},
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for another address or token; an empty token keeps the old one."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input.get(CONF_TOKEN) or entry.data[CONF_TOKEN]
+            try:
+                server = _clean({**user_input, CONF_TOKEN: token})
+            except ConnectionFailedError as err:
+                errors = err.errors
+            else:
+                errors = await self._async_check(entry, server)
+                if not errors:
+                    return self.async_update_reload_and_abort(entry, data=server)
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required(CONF_URL): SERVER_SCHEMA.schema[CONF_URL],
+                        vol.Optional(CONF_TOKEN): TOKEN,
+                        vol.Required(CONF_VERIFY_SSL): BooleanSelector(),
+                    }
+                ),
+                _without_token(user_input or entry.data),
+            ),
+            errors=errors,
+        )
+
+    async def _async_check(
+        self, entry: MitlistConfigEntry, server: Mapping[str, Any]
+    ) -> dict[str, str]:
+        """Check that the entry's households are where the answers lead."""
+        try:
+            found = await async_connect(self.hass, server)
+        except ConnectionFailedError as err:
+            return err.errors
+        if not set(entry.options[CONF_HOUSEHOLDS]) & set(found):
+            return {CONF_TOKEN: "other_households"}
+        return {}
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: MitlistConfigEntry) -> MitlistOptionsFlow:
+        """Return the options dialog."""
+        return MitlistOptionsFlow()
+
+
+def _without_token(answers: Mapping[str, Any] | None) -> dict[str, Any]:
+    return {key: value for key, value in (answers or {}).items() if key != CONF_TOKEN}
+
+
+@callback
+def _taken(hass: HomeAssistant, but: str | None = None) -> set[str]:
+    """Return the households other entries show already."""
+    return {
+        household
+        for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+        if entry.entry_id != but
+        for household in entry.options[CONF_HOUSEHOLDS]
+    }
+
+
+class MitlistOptionsFlow(OptionsFlowWithReload):
+    """Choose which households to show."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Ask which."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_HOUSEHOLDS]:
+                return self.async_create_entry(data=user_input)
+            errors[CONF_HOUSEHOLDS] = "choose_one"
+        entry: MitlistConfigEntry = self.config_entry
+        try:
+            found = await async_connect(self.hass, entry.data)
+        except ConnectionFailedError as err:
+            return self.async_abort(reason=next(iter(err.errors.values())))
+        taken = _taken(self.hass, entry.entry_id)
+        households = {i: name for i, name in found.items() if i not in taken}
+        return self.async_show_form(
+            step_id="init",
+            data_schema=_households_schema(
+                households, [i for i in entry.options[CONF_HOUSEHOLDS] if i in households]
+            ),
+            errors=errors,
+        )
