@@ -1,5 +1,7 @@
 # mitlist for Home Assistant
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/tropicalthink/mitlist/new-main-fr/docs/readme/hero-dark.webp"><img src="https://raw.githubusercontent.com/tropicalthink/mitlist/new-main-fr/docs/readme/hero-light.webp" width="100%" alt="mitlist: the trick to living together. A red squirrel holds an acorn beside the name; two phones show a shared shopping list and what everyone owes."></picture>
+
 [mitlist](https://mitlist.me) is an app for the people who share a home: shopping lists, chores, money and meals. This integration puts your household into Home Assistant, live and in both directions. It works with mitlist.me and with a server of your own, and speaks English, German, French, Spanish and Dutch.
 
 ## Install
